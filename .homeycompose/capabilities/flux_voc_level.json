@@ -1,0 +1,8 @@
+{
+  "type": "string",
+  "title": { "en": "VOC level", "nl": "VOC niveau" },
+  "getable": true,
+  "setable": false,
+  "uiComponent": "sensor",
+  "icon": "/assets/airquality.svg"
+}

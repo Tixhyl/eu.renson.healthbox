@@ -24,7 +24,9 @@
       "healthbox 3.0",
       "healthbox 3",
       "ventilation",
-      "fan"
+      "fan",
+      "flux",
+      "renson flux"
     ],
     "nl": [
       "renson",
@@ -32,7 +34,9 @@
       "healthbox 3.0",
       "healthbox 3",
       "ventilatie",
-      "fan"
+      "fan",
+      "flux",
+      "renson flux"
     ]
   },
   "permissions": [],
@@ -173,6 +177,168 @@
             "type": "device",
             "name": "device",
             "filter": "driver_id=healthbox-30&class=fan"
+          }
+        ]
+      },
+      {
+        "id": "flux_mode_changed",
+        "title": {
+          "en": "Active mode changed",
+          "nl": "Actieve modus veranderd"
+        },
+        "tokens": [
+          {
+            "type": "string",
+            "name": "mode",
+            "title": {
+              "en": "Mode",
+              "nl": "Modus"
+            },
+            "example": "Manual (45%)"
+          },
+          {
+            "type": "number",
+            "name": "speed",
+            "title": {
+              "en": "Fan speed",
+              "nl": "Ventilatorsnelheid"
+            },
+            "example": 45
+          }
+        ],
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=renson-flux"
+          }
+        ]
+      },
+      {
+        "id": "flux_fan_speed_changed",
+        "title": {
+          "en": "Fan speed changed",
+          "nl": "Ventilatorsnelheid veranderd"
+        },
+        "tokens": [
+          {
+            "type": "number",
+            "name": "speed",
+            "title": {
+              "en": "Fan speed",
+              "nl": "Ventilatorsnelheid"
+            },
+            "example": 45
+          }
+        ],
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=renson-flux"
+          }
+        ]
+      },
+      {
+        "id": "flux_breeze_activated",
+        "title": {
+          "en": "Summer breeze turned on",
+          "nl": "Zomerbreeze ingeschakeld"
+        },
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=renson-flux"
+          }
+        ]
+      },
+      {
+        "id": "flux_breeze_deactivated",
+        "title": {
+          "en": "Summer breeze turned off",
+          "nl": "Zomerbreeze uitgeschakeld"
+        },
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=renson-flux"
+          }
+        ]
+      },
+      {
+        "id": "flux_co2_level_changed",
+        "title": {
+          "en": "CO2 level changed",
+          "nl": "CO2-niveau veranderd"
+        },
+        "tokens": [
+          {
+            "type": "string",
+            "name": "level",
+            "title": {
+              "en": "Level",
+              "nl": "Niveau"
+            },
+            "example": "Good"
+          }
+        ],
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=renson-flux"
+          }
+        ]
+      },
+      {
+        "id": "flux_voc_level_changed",
+        "title": {
+          "en": "VOC level changed",
+          "nl": "VOC-niveau veranderd"
+        },
+        "tokens": [
+          {
+            "type": "string",
+            "name": "level",
+            "title": {
+              "en": "Level",
+              "nl": "Niveau"
+            },
+            "example": "Good"
+          }
+        ],
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=renson-flux"
+          }
+        ]
+      },
+      {
+        "id": "flux_humidity_level_changed",
+        "title": {
+          "en": "Humidity level changed",
+          "nl": "Vochtigheidsniveau veranderd"
+        },
+        "tokens": [
+          {
+            "type": "string",
+            "name": "level",
+            "title": {
+              "en": "Level",
+              "nl": "Niveau"
+            },
+            "example": "Good"
+          }
+        ],
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=renson-flux"
           }
         ]
       }
@@ -542,6 +708,202 @@
             }
           }
         ]
+      },
+      {
+        "id": "flux_set_boost",
+        "title": {
+          "en": "Set fan speed (boost) for a while",
+          "nl": "Stel ventilatorsnelheid (boost) in voor een tijd"
+        },
+        "titleFormatted": {
+          "en": "Set fan speed to [[speed]] for [[timer]] minutes",
+          "nl": "Zet ventilatorsnelheid op [[speed]] voor [[timer]] minuten"
+        },
+        "hint": {
+          "en": "Switches the unit to manual mode at the given speed. Afterwards it returns to automatic.",
+          "nl": "Zet het toestel in manuele modus op de opgegeven snelheid. Daarna keert het terug naar automatisch."
+        },
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=renson-flux"
+          },
+          {
+            "type": "range",
+            "name": "speed",
+            "title": {
+              "en": "Speed",
+              "nl": "Snelheid"
+            },
+            "min": 11,
+            "max": 100,
+            "step": 1,
+            "label": "%",
+            "labelDecimals": 0
+          },
+          {
+            "type": "number",
+            "name": "timer",
+            "title": {
+              "en": "Minutes",
+              "nl": "Minuten"
+            },
+            "placeholder": {
+              "en": "30"
+            },
+            "min": 1,
+            "max": 240,
+            "step": 1
+          }
+        ]
+      },
+      {
+        "id": "flux_set_minimum",
+        "title": {
+          "en": "Set minimum ventilation",
+          "nl": "Zet minimale ventilatie"
+        },
+        "titleFormatted": {
+          "en": "Set minimum ventilation for [[timer]] minutes",
+          "nl": "Zet minimale ventilatie voor [[timer]] minuten"
+        },
+        "hint": {
+          "en": "Drops the fan to the lowest safe speed of the unit, e.g. for the night.",
+          "nl": "Zet de ventilator op de laagste veilige snelheid van het toestel, bv. voor de nacht."
+        },
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=renson-flux"
+          },
+          {
+            "type": "number",
+            "name": "timer",
+            "title": {
+              "en": "Minutes",
+              "nl": "Minuten"
+            },
+            "placeholder": {
+              "en": "60"
+            },
+            "min": 1,
+            "max": 480,
+            "step": 1
+          }
+        ]
+      },
+      {
+        "id": "flux_set_auto",
+        "title": {
+          "en": "Return to automatic mode",
+          "nl": "Terug naar automatische modus"
+        },
+        "hint": {
+          "en": "Cancels any running timer or sleep mode and returns to automatic demand control.",
+          "nl": "Annuleert een lopende timer of slaapmodus en keert terug naar automatische vraagsturing."
+        },
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=renson-flux"
+          }
+        ]
+      },
+      {
+        "id": "flux_set_sleep",
+        "title": {
+          "en": "Start sleep mode",
+          "nl": "Start slaapmodus"
+        },
+        "titleFormatted": {
+          "en": "Start sleep mode at [[speed]] for [[timer]] minutes",
+          "nl": "Start slaapmodus op [[speed]] voor [[timer]] minuten"
+        },
+        "hint": {
+          "en": "Keeps a fixed speed for up to 12 hours by re-sending the command every 2 hours (the unit's own limit), then returns to automatic.",
+          "nl": "Houdt een vaste snelheid aan tot 12 uur door het commando elke 2 uur opnieuw te sturen (de limiet van het toestel), en keert daarna terug naar automatisch."
+        },
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=renson-flux"
+          },
+          {
+            "type": "range",
+            "name": "speed",
+            "title": {
+              "en": "Speed",
+              "nl": "Snelheid"
+            },
+            "min": 11,
+            "max": 100,
+            "step": 1,
+            "label": "%",
+            "labelDecimals": 0
+          },
+          {
+            "type": "number",
+            "name": "timer",
+            "title": {
+              "en": "Minutes",
+              "nl": "Minuten"
+            },
+            "placeholder": {
+              "en": "480"
+            },
+            "min": 1,
+            "max": 720,
+            "step": 1
+          }
+        ]
+      }
+    ],
+    "conditions": [
+      {
+        "id": "flux_is_automatic",
+        "title": {
+          "en": "Is !{{|not}} in automatic mode",
+          "nl": "Staat !{{|niet}} in automatische modus"
+        },
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=renson-flux"
+          }
+        ]
+      },
+      {
+        "id": "flux_breeze_active",
+        "title": {
+          "en": "Summer breeze is !{{|not}} active",
+          "nl": "Zomerbreeze is !{{|niet}} actief"
+        },
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=renson-flux"
+          }
+        ]
+      },
+      {
+        "id": "flux_sleep_running",
+        "title": {
+          "en": "Sleep mode is !{{|not}} running",
+          "nl": "Slaapmodus is !{{|niet}} actief"
+        },
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=renson-flux"
+          }
+        ]
       }
     ]
   },
@@ -750,6 +1112,130 @@
         }
       ],
       "id": "healthbox-30"
+    },
+    {
+      "name": {
+        "en": "Renson Flux",
+        "nl": "Renson Flux"
+      },
+      "class": "fan",
+      "capabilities": [
+        "flux_mode",
+        "flux_fan_speed",
+        "breeze_active"
+      ],
+      "platforms": [
+        "local"
+      ],
+      "connectivity": [
+        "lan"
+      ],
+      "images": {
+        "small": "/drivers/renson-flux/assets/images/small.png",
+        "large": "/drivers/renson-flux/assets/images/large.png",
+        "xlarge": "/drivers/renson-flux/assets/images/xlarge.png"
+      },
+      "pair": [
+        {
+          "id": "connect",
+          "navigation": {
+            "next": "list_devices"
+          }
+        },
+        {
+          "id": "list_devices",
+          "template": "list_devices",
+          "navigation": {
+            "prev": "connect",
+            "next": "add_devices"
+          }
+        },
+        {
+          "id": "add_devices",
+          "template": "add_devices"
+        }
+      ],
+      "repair": [
+        {
+          "id": "connect"
+        }
+      ],
+      "id": "renson-flux",
+      "settings": [
+        {
+          "type": "group",
+          "label": {
+            "en": "Connection",
+            "nl": "Verbinding"
+          },
+          "children": [
+            {
+              "id": "ip",
+              "type": "text",
+              "label": {
+                "en": "IP address",
+                "nl": "IP-adres"
+              },
+              "value": ""
+            },
+            {
+              "id": "api_key",
+              "type": "password",
+              "label": {
+                "en": "API key",
+                "nl": "API-sleutel"
+              },
+              "hint": {
+                "en": "The authentication code on the warranty document delivered with your Renson Flux.",
+                "nl": "De authenticatiecode op het garantiedocument dat bij uw Renson Flux geleverd werd."
+              },
+              "value": ""
+            },
+            {
+              "id": "poll_interval",
+              "type": "number",
+              "label": {
+                "en": "Refresh interval",
+                "nl": "Verversingsinterval"
+              },
+              "units": {
+                "en": "seconds",
+                "nl": "seconden"
+              },
+              "min": 15,
+              "max": 3600,
+              "value": 60
+            }
+          ]
+        },
+        {
+          "type": "group",
+          "label": {
+            "en": "Ventilation limits",
+            "nl": "Ventilatielimieten"
+          },
+          "children": [
+            {
+              "id": "lower_limit",
+              "type": "label",
+              "label": {
+                "en": "Lower limit",
+                "nl": "Ondergrens"
+              },
+              "value": "-"
+            },
+            {
+              "id": "upper_limit",
+              "type": "label",
+              "label": {
+                "en": "Upper limit",
+                "nl": "Bovengrens"
+              },
+              "value": "-"
+            }
+          ]
+        }
+      ]
     }
   ],
   "capabilities": {
@@ -836,6 +1322,68 @@
       "min": 0,
       "max": 365,
       "step": 1,
+      "icon": "/assets/airquality.svg"
+    },
+    "flux_co2_level": {
+      "type": "string",
+      "title": {
+        "en": "CO2 level",
+        "nl": "CO2 niveau"
+      },
+      "getable": true,
+      "setable": false,
+      "uiComponent": "sensor",
+      "icon": "/assets/airquality.svg"
+    },
+    "flux_fan_speed": {
+      "type": "number",
+      "title": {
+        "en": "Fan speed",
+        "nl": "Ventilatorsnelheid"
+      },
+      "units": {
+        "en": "%"
+      },
+      "min": 0,
+      "max": 100,
+      "decimals": 0,
+      "getable": true,
+      "setable": false,
+      "insights": true,
+      "uiComponent": "sensor",
+      "icon": "/assets/rpm.svg"
+    },
+    "flux_humidity_level": {
+      "type": "string",
+      "title": {
+        "en": "Humidity level",
+        "nl": "Luchtvochtigheid niveau"
+      },
+      "getable": true,
+      "setable": false,
+      "uiComponent": "sensor",
+      "icon": "/assets/airquality.svg"
+    },
+    "flux_mode": {
+      "type": "string",
+      "title": {
+        "en": "Active mode",
+        "nl": "Actieve modus"
+      },
+      "getable": true,
+      "setable": false,
+      "uiComponent": "sensor",
+      "icon": "/assets/time.svg"
+    },
+    "flux_voc_level": {
+      "type": "string",
+      "title": {
+        "en": "VOC level",
+        "nl": "VOC niveau"
+      },
+      "getable": true,
+      "setable": false,
+      "uiComponent": "sensor",
       "icon": "/assets/airquality.svg"
     },
     "frost_protection_active": {

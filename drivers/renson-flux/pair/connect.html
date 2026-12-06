@@ -1,0 +1,93 @@
+<style>
+  .flux-wrapper { display: flex; flex-direction: column; gap: 12px; }
+  .flux-discovered { display: flex; flex-direction: column; gap: 6px; }
+  .flux-discovered button { text-align: left; }
+  .flux-status { font-size: 0.9em; opacity: 0.8; }
+  .flux-hint { font-size: 0.85em; opacity: 0.7; }
+</style>
+
+<div class="flux-wrapper">
+  <p class="homey-subtitle" data-i18n="flux.pair.intro"></p>
+
+  <div>
+    <div class="flux-status" id="discover-status" data-i18n="flux.pair.searching"></div>
+    <div class="flux-discovered" id="discovered"></div>
+  </div>
+
+  <fieldset class="homey-form-fieldset">
+    <div class="homey-form-group">
+      <label class="homey-form-label" for="ip" data-i18n="flux.pair.ip"></label>
+      <input class="homey-form-input" id="ip" type="text" placeholder="192.168.1.11" autocomplete="off" />
+    </div>
+    <div class="homey-form-group">
+      <label class="homey-form-label" for="apiKey" data-i18n="flux.pair.api_key"></label>
+      <input class="homey-form-input" id="apiKey" type="password" autocomplete="off" />
+      <p class="flux-hint" data-i18n="flux.pair.api_key_hint"></p>
+    </div>
+  </fieldset>
+
+  <button class="homey-button-primary-full" id="connect" data-i18n="flux.pair.connect"></button>
+</div>
+
+<script type="application/javascript">
+  (function () {
+    var ipInput = document.getElementById('ip');
+    var keyInput = document.getElementById('apiKey');
+    var connectButton = document.getElementById('connect');
+    var status = document.getElementById('discover-status');
+    var list = document.getElementById('discovered');
+    var isRepair = false;
+
+    Homey.setTitle(Homey.__('flux.pair.title'));
+
+    // In a repair session the driver offers the current settings.
+    Homey.emit('getSettings').then(function (settings) {
+      if (!settings) return;
+      isRepair = true;
+      if (settings.ip) ipInput.value = settings.ip;
+      if (settings.apiKey) keyInput.value = settings.apiKey;
+    }).catch(function () { /* pairing: no settings yet */ });
+
+    Homey.emit('discover').then(function (devices) {
+      list.innerHTML = '';
+      if (!devices || devices.length === 0) {
+        status.textContent = Homey.__('flux.pair.none_found');
+        return;
+      }
+      status.textContent = Homey.__('flux.pair.found');
+      devices.forEach(function (device) {
+        var button = document.createElement('button');
+        button.className = 'homey-button-secondary-full';
+        button.textContent = device.name + ' (' + device.ip + ')';
+        button.addEventListener('click', function () {
+          ipInput.value = device.ip;
+          keyInput.focus();
+        });
+        list.appendChild(button);
+      });
+      if (devices.length === 1 && !ipInput.value) ipInput.value = devices[0].ip;
+    }).catch(function () {
+      status.textContent = Homey.__('flux.pair.none_found');
+    });
+
+    connectButton.addEventListener('click', function () {
+      connectButton.classList.add('is-loading');
+      connectButton.disabled = true;
+      Homey.emit('connect', { ip: ipInput.value, apiKey: keyInput.value })
+        .then(function () {
+          if (isRepair) {
+            Homey.done();
+          } else {
+            Homey.showView('list_devices');
+          }
+        })
+        .catch(function (err) {
+          Homey.alert(err && err.message ? err.message : String(err), 'error');
+        })
+        .finally(function () {
+          connectButton.classList.remove('is-loading');
+          connectButton.disabled = false;
+        });
+    });
+  })();
+</script>

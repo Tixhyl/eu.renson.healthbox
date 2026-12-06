@@ -19,7 +19,9 @@
       "healthbox 3.0",
       "healthbox 3",
       "ventilation",
-      "fan"
+      "fan",
+      "flux",
+      "renson flux"
     ],
     "nl": [
       "renson",
@@ -27,7 +29,9 @@
       "healthbox 3.0",
       "healthbox 3",
       "ventilatie",
-      "fan"
+      "fan",
+      "flux",
+      "renson flux"
     ]
   },
   "permissions": [],
