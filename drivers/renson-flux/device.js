@@ -1,7 +1,7 @@
 'use strict';
 
 const { Device } = require('homey');
-const { FluxApi } = require('./api');
+const { FluxApi, maskKey } = require('./api');
 const { discoverFluxDevices } = require('./discovery');
 
 const DEFAULT_POLL_SECONDS = 60;
@@ -11,6 +11,9 @@ const MAX_FAILURES_BEFORE_UNAVAILABLE = 3;
 // The Flux accepts manual timers of at most 120 minutes; sleep mode keeps re-sending.
 const SLEEP_CHUNK_MINUTES = 120;
 const MINUTE = 60 * 1000;
+const STATS_INTERVAL = 60 * MINUTE;
+const KNOWN_VENTILATION_FIELDS = ['mode', 'percent', 'limits', 'breeze'];
+const KNOWN_MODES = ['automatic', 'manual'];
 
 const BASE_CAPABILITIES = ['flux_mode', 'flux_fan_speed', 'breeze_active'];
 const SENSOR_CAPABILITIES = {
@@ -28,29 +31,80 @@ function titleCase(value) {
 
 class RensonFluxDevice extends Device {
 
+  /** Log with the device name, so reports with several Flux units stay readable. */
+  dlog(...args) {
+    this.log(`[Flux "${this.getName()}"]`, ...args);
+  }
+
+  derror(...args) {
+    this.error(`[Flux "${this.getName()}"]`, ...args);
+  }
+
   async onInit() {
     this.failures = 0;
+    this.unavailableSince = null;
+    this.stats = {
+      ok: 0, failed: 0, since: Date.now(), lastError: null,
+    };
+    this.lastRaw = {};
     this.pollTimer = null;
     this.sleepTimer = null;
     this.refreshTimer = null;
     this.rediscovering = false;
     this.last = {};
-    this.loggedRaw = false;
+
+    this.dlog(`Initializing: id=${this.getData().id}, ip=${this.getSetting('ip')}, key=${maskKey(this.getSetting('api_key'))}, `
+      + `poll=${this.getPollInterval() / 1000}s, store=${JSON.stringify(this.getStore())}`);
 
     for (const capability of BASE_CAPABILITIES) {
-      if (!this.hasCapability(capability)) await this.addCapability(capability).catch(this.error);
+      if (!this.hasCapability(capability)) {
+        this.dlog(`Adding missing capability ${capability}`);
+        await this.addCapability(capability).catch((err) => this.derror(`addCapability ${capability} failed:`, err.message));
+      }
     }
+    this.dlog(`Capabilities: ${this.getCapabilities().join(', ')}`);
 
     this.createApi();
     this.resumeSleep();
     await this.poll();
     this.schedulePolling();
 
-    this.log(`Renson Flux device "${this.getName()}" initialized on ${this.getSetting('ip')}`);
+    this.dlog('Initialized');
+  }
+
+  async onAdded() {
+    this.dlog('Device added by the user');
+  }
+
+  async onRenamed(name) {
+    this.dlog(`Renamed to "${name}"`);
   }
 
   createApi() {
-    this.api = new FluxApi(this.getSetting('ip'), this.getSetting('api_key'));
+    this.api = new FluxApi(this.getSetting('ip'), this.getSetting('api_key'), { log: (...args) => this.dlog(...args) });
+    this.dlog(`API client: ${this.api.describe()}`);
+  }
+
+  setCap(capability, value) {
+    if (!this.hasCapability(capability)) return Promise.resolve();
+    return this.setCapabilityValue(capability, value)
+      .catch((err) => this.derror(`setCapabilityValue(${capability}, ${JSON.stringify(value)}) failed:`, err.message));
+  }
+
+  fireTrigger(id, tokens) {
+    this.dlog(`Trigger "${id}"${tokens ? ` tokens=${JSON.stringify(tokens)}` : ''}`);
+    return this.homey.flow.getDeviceTriggerCard(id)
+      .trigger(this, tokens)
+      .catch((err) => this.derror(`Trigger "${id}" failed:`, err.message));
+  }
+
+  /** Logs a raw API answer the first time and whenever it changes. */
+  logRawIfChanged(endpoint, data) {
+    const json = JSON.stringify(data);
+    if (this.lastRaw[endpoint] !== json) {
+      this.dlog(`${this.lastRaw[endpoint] === undefined ? 'Raw' : 'Changed'} ${endpoint}: ${json}`);
+      this.lastRaw[endpoint] = json;
+    }
   }
 
   getPollInterval() {
@@ -61,10 +115,13 @@ class RensonFluxDevice extends Device {
   schedulePolling() {
     if (this.pollTimer) this.homey.clearInterval(this.pollTimer);
     this.pollTimer = this.homey.setInterval(() => this.poll(), this.getPollInterval());
+    this.dlog(`Polling every ${this.getPollInterval() / 1000}s`);
   }
 
   /** Called after repair. */
   async reconnect() {
+    this.dlog('Reconnecting with new settings');
+    this.lastRaw = {};
     this.createApi();
     this.failures = 0;
     await this.poll();
@@ -77,47 +134,89 @@ class RensonFluxDevice extends Device {
   async poll() {
     if (this.polling) return;
     this.polling = true;
+    // While a unit stays offline, only log every 10th failed poll in full.
+    this.api.quiet = !this.isLoudFailure(this.failures + 1);
     try {
       const [ventilation, sensors] = await Promise.all([
         this.api.getVentilation(),
         this.api.getSensors().catch((err) => {
           // Sensors are optional; don't mark the device unavailable for this alone.
-          this.log('Could not read /sensors:', err.message);
+          if (this.lastRaw.sensorsError !== err.message) {
+            this.dlog(`Could not read /sensors (not fatal, logged once until it changes): ${err.message}`);
+            this.lastRaw.sensorsError = err.message;
+          }
           return null;
         }),
       ]);
 
-      if (!this.loggedRaw) {
-        // Logged once per start so testers can share the raw API shape via a diagnostics report.
-        this.log('Raw /ventilation:', JSON.stringify(ventilation));
-        this.log('Raw /sensors:', JSON.stringify(sensors));
-        this.loggedRaw = true;
-      }
+      this.logRawIfChanged('/ventilation', ventilation);
+      if (sensors) this.logRawIfChanged('/sensors', sensors);
 
       await this.updateVentilation(ventilation);
       if (sensors) await this.updateSensors(sensors);
 
+      if (this.failures > 0) this.dlog(`Connection OK again after ${this.failures} failed poll(s)`);
       this.failures = 0;
-      if (!this.getAvailable()) await this.setAvailable();
+      this.stats.ok++;
+      if (!this.getAvailable()) {
+        const downFor = this.unavailableSince ? Math.round((Date.now() - this.unavailableSince) / 1000) : '?';
+        this.dlog(`Marking available again (was unavailable for ${downFor}s)`);
+        this.unavailableSince = null;
+        await this.setAvailable();
+      }
     } catch (err) {
       this.failures++;
-      this.error(`Poll failed (${this.failures}x):`, err.message);
+      this.stats.failed++;
+      this.stats.lastError = err.message;
+      if (this.isLoudFailure(this.failures)) {
+        this.derror(`Poll failed (${this.failures} in a row${this.failures > MAX_FAILURES_BEFORE_UNAVAILABLE ? ', only every 10th is logged while offline' : ''}): ${err.message}`
+        + `${err.statusCode ? ` [HTTP ${err.statusCode}]` : ''}${err.code ? ` [${err.code}]` : ''}`);
+      }
       if (this.failures >= MAX_FAILURES_BEFORE_UNAVAILABLE) {
-        const message = (err.statusCode === 401 || err.statusCode === 403)
-          ? this.homey.__('flux.errors.invalid_key')
-          : this.homey.__('flux.errors.unreachable');
-        await this.setUnavailable(message).catch(this.error);
-        if (err.statusCode !== 401 && err.statusCode !== 403) this.rediscover();
+        const badKey = err.statusCode === 401 || err.statusCode === 403;
+        const message = badKey ? this.homey.__('flux.errors.invalid_key') : this.homey.__('flux.errors.unreachable');
+        if (this.getAvailable()) {
+          this.dlog(`Marking unavailable after ${this.failures} failed polls (${badKey ? 'API key rejected' : 'unreachable'})`);
+          this.unavailableSince = Date.now();
+        }
+        await this.setUnavailable(message).catch((e) => this.derror('setUnavailable failed:', e.message));
+        if (!badKey) this.rediscover();
       }
     } finally {
       this.polling = false;
+      this.logStats();
     }
+  }
+
+  isLoudFailure(n) {
+    return n <= MAX_FAILURES_BEFORE_UNAVAILABLE || n % 10 === 0;
+  }
+
+  /** Hourly summary, so a report shows how stable the connection was. */
+  logStats() {
+    if (Date.now() - this.stats.since < STATS_INTERVAL) return;
+    this.dlog(`Stats last ${Math.round((Date.now() - this.stats.since) / MINUTE)} min: ${this.stats.ok} polls OK, `
+      + `${this.stats.failed} failed${this.stats.lastError ? ` (last error: ${this.stats.lastError})` : ''}`);
+    this.stats = {
+      ok: 0, failed: 0, since: Date.now(), lastError: null,
+    };
   }
 
   async updateVentilation(data) {
     const mode = data.mode ? String(data.mode).toLowerCase() : null;
     const percent = typeof data.percent === 'number' ? Math.round(data.percent) : null;
     const breeze = Boolean(data.breeze && data.breeze.enable);
+
+    // Shape checks: anything unexpected is logged once, so the driver can be adjusted.
+    const unknownFields = Object.keys(data).filter((k) => !KNOWN_VENTILATION_FIELDS.includes(k));
+    this.warnOnce('ventFields', unknownFields.length ? `/ventilation has fields the driver does not use yet: ${unknownFields.join(', ')}` : null);
+    let modeWarning = null;
+    if (!mode) modeWarning = '/ventilation has no "mode" field';
+    else if (!KNOWN_MODES.includes(mode)) modeWarning = `Unknown mode "${data.mode}" (shown as-is)`;
+    this.warnOnce('mode', modeWarning);
+    this.warnOnce('percent', (data.percent !== undefined && data.percent !== null && typeof data.percent !== 'number')
+      ? `"percent" is not a number: ${JSON.stringify(data.percent)}` : null);
+    this.warnOnce('breeze', data.breeze === undefined ? '/ventilation has no "breeze" field, breeze shown as off' : null);
 
     let modeText = this.homey.__('flux.mode.unknown');
     if (mode === 'automatic') modeText = this.homey.__('flux.mode.automatic');
@@ -128,25 +227,20 @@ class RensonFluxDevice extends Device {
     } else if (mode) modeText = titleCase(mode);
 
     this.mode = mode;
-    await this.setCapabilityValue('flux_mode', modeText).catch(this.error);
-    await this.setCapabilityValue('flux_fan_speed', percent).catch(this.error);
-    await this.setCapabilityValue('breeze_active', breeze).catch(this.error);
+    await this.setCap('flux_mode', modeText);
+    await this.setCap('flux_fan_speed', percent);
+    await this.setCap('breeze_active', breeze);
 
     // Triggers (only on real changes, not on the first poll after start)
     if (this.last.modeText !== undefined && this.last.modeText !== modeText) {
-      this.homey.flow.getDeviceTriggerCard('flux_mode_changed')
-        .trigger(this, { mode: modeText, speed: percent !== null ? percent : 0 })
-        .catch(this.error);
+      this.dlog(`Mode changed: "${this.last.modeText}" -> "${modeText}"`);
+      this.fireTrigger('flux_mode_changed', { mode: modeText, speed: percent !== null ? percent : 0 });
     }
     if (this.last.percent !== undefined && percent !== null && this.last.percent !== percent) {
-      this.homey.flow.getDeviceTriggerCard('flux_fan_speed_changed')
-        .trigger(this, { speed: percent })
-        .catch(this.error);
+      this.fireTrigger('flux_fan_speed_changed', { speed: percent });
     }
     if (this.last.breeze !== undefined && this.last.breeze !== breeze) {
-      this.homey.flow.getDeviceTriggerCard(breeze ? 'flux_breeze_activated' : 'flux_breeze_deactivated')
-        .trigger(this)
-        .catch(this.error);
+      this.fireTrigger(breeze ? 'flux_breeze_activated' : 'flux_breeze_deactivated');
     }
     this.last.modeText = modeText;
     this.last.percent = percent;
@@ -157,31 +251,56 @@ class RensonFluxDevice extends Device {
     const lower = limits.lower_percent !== undefined ? `${limits.lower_percent}%` : '-';
     const upper = limits.upper_percent !== undefined ? `${limits.upper_percent}%` : '-';
     if (this.getSetting('lower_limit') !== lower || this.getSetting('upper_limit') !== upper) {
-      await this.setSettings({ lower_limit: lower, upper_limit: upper }).catch(this.error);
+      this.dlog(`Ventilation limits: lower ${lower}, upper ${upper}`);
+      await this.setSettings({ lower_limit: lower, upper_limit: upper })
+        .catch((err) => this.derror('Saving limits in settings failed:', err.message));
     }
   }
 
   async updateSensors(data) {
+    const unknownSensors = Object.keys(data).filter((k) => !SENSOR_CAPABILITIES[k]);
+    this.warnOnce('sensorKeys', unknownSensors.length ? `/sensors has sensors the driver does not use yet: ${unknownSensors.join(', ')}` : null);
+
     for (const [key, capability] of Object.entries(SENSOR_CAPABILITIES)) {
-      const raw = data[key] && data[key].level;
-      if (!raw) continue; // Sensor not installed: no tile for it
+      const sensor = data[key];
+      const raw = sensor && sensor.level;
+      if (sensor && typeof sensor === 'object') {
+        const extra = Object.keys(sensor).filter((k) => k !== 'level');
+        this.warnOnce(`sensorFields_${key}`, extra.length ? `Sensor "${key}" has extra fields (e.g. a numeric value?): ${JSON.stringify(sensor)}` : null);
+      }
+      if (!raw) {
+        // Sensor not installed: no tile for it
+        this.warnOnce(`sensorMissing_${key}`, `Sensor "${key}" not reported (not installed?): ${JSON.stringify(sensor)}`);
+        continue;
+      }
 
       if (!this.hasCapability(capability)) {
-        this.log(`Sensor "${key}" detected, adding capability ${capability}`);
-        await this.addCapability(capability).catch(this.error);
+        this.dlog(`Sensor "${key}" detected, adding capability ${capability}`);
+        await this.addCapability(capability).catch((err) => this.derror(`addCapability ${capability} failed:`, err.message));
       }
 
       const level = titleCase(raw);
-      await this.setCapabilityValue(capability, level).catch(this.error);
+      await this.setCap(capability, level);
 
       const lastKey = `sensor_${key}`;
       if (this.last[lastKey] !== undefined && this.last[lastKey] !== level) {
-        this.homey.flow.getDeviceTriggerCard(`flux_${key}_level_changed`)
-          .trigger(this, { level })
-          .catch(this.error);
+        this.dlog(`Sensor "${key}" level changed: ${this.last[lastKey]} -> ${level}`);
+        this.fireTrigger(`flux_${key}_level_changed`, { level });
       }
       this.last[lastKey] = level;
     }
+  }
+
+  /** Logs a message once per key, and again only when the message changes. */
+  warnOnce(key, message) {
+    this.warned = this.warned || {};
+    if (!message) {
+      delete this.warned[key];
+      return;
+    }
+    if (this.warned[key] === message) return;
+    this.warned[key] = message;
+    this.dlog(`Note: ${message}`);
   }
 
   refreshSoon() {
@@ -194,19 +313,30 @@ class RensonFluxDevice extends Device {
 
   async rediscover() {
     const id = this.getStoreValue('discovery_id');
-    if (!id || this.rediscovering) return;
+    if (this.rediscovering) return;
+    if (!id) {
+      this.warnOnce('rediscover', 'Cannot look for a new IP: no discovery id stored for this unit');
+      return;
+    }
+    if (this.lastRediscover && Date.now() - this.lastRediscover < 10 * MINUTE) return;
+    this.lastRediscover = Date.now();
     this.rediscovering = true;
+    this.dlog(`Looking for this unit (id ${id}) on the network, maybe its IP changed`);
     try {
-      const found = await discoverFluxDevices({ duration: 4000 });
+      const found = await discoverFluxDevices({ duration: 4000, log: (...args) => this.dlog(...args) });
       const match = found.find((d) => d.id === id);
-      if (match && match.ip !== this.getSetting('ip')) {
-        this.log(`Unit moved from ${this.getSetting('ip')} to ${match.ip}, updating`);
+      if (!match) {
+        this.dlog(`Rediscovery: unit ${id} not found (seen: ${found.map((d) => `${d.ip}=${d.id}`).join(', ') || 'none'})`);
+      } else if (match.ip === this.getSetting('ip')) {
+        this.dlog(`Rediscovery: unit still at ${match.ip}, so the IP did not change`);
+      } else {
+        this.dlog(`Unit moved from ${this.getSetting('ip')} to ${match.ip}, updating`);
         await this.setSettings({ ip: match.ip });
         this.createApi();
         await this.poll();
       }
     } catch (err) {
-      this.error('Rediscovery failed', err.message);
+      this.derror('Rediscovery failed', err.message);
     } finally {
       this.rediscovering = false;
     }
@@ -220,25 +350,38 @@ class RensonFluxDevice extends Device {
     return this.mode;
   }
 
-  async setBoost(speed, timer) {
-    this.cancelSleep();
-    await this.api.setManual(speed, timer);
-    this.log(`Boost sent: ${speed}% for ${timer} min`);
+  /** Sends a command, logs the outcome and refreshes the state shortly after. */
+  async command(label, fn) {
+    this.dlog(`Command: ${label} (current mode: ${this.mode || 'unknown'}, speed: ${this.getCapabilityValue('flux_fan_speed')})`);
+    try {
+      await fn();
+    } catch (err) {
+      this.derror(`Command ${label} FAILED: ${err.message}${err.statusCode ? ` [HTTP ${err.statusCode}]` : ''}${err.code ? ` [${err.code}]` : ''}`);
+      throw err;
+    }
+    this.dlog(`Command ${label} accepted, refreshing state in ${REFRESH_AFTER_COMMAND_MS / 1000}s`);
     this.refreshSoon();
+  }
+
+  async setBoost(speed, timer) {
+    if (timer > SLEEP_CHUNK_MINUTES) {
+      this.dlog(`Note: boost timer ${timer} min is above ${SLEEP_CHUNK_MINUTES} min; the unit may refuse or cap it (sleep mode avoids this limit)`);
+    }
+    this.cancelSleep('boost');
+    await this.command(`boost ${speed}% for ${timer} min`, () => this.api.setManual(speed, timer));
   }
 
   async setMinimum(timer) {
-    this.cancelSleep();
-    await this.api.setMinimum(timer);
-    this.log(`Minimum sent for ${timer} min`);
-    this.refreshSoon();
+    if (timer > SLEEP_CHUNK_MINUTES) {
+      this.dlog(`Note: minimum timer ${timer} min is above ${SLEEP_CHUNK_MINUTES} min; the unit may refuse or cap it`);
+    }
+    this.cancelSleep('minimum');
+    await this.command(`minimum for ${timer} min`, () => this.api.setMinimum(timer));
   }
 
   async setAuto() {
-    this.cancelSleep();
-    await this.api.setAutomatic();
-    this.log('Automatic mode sent');
-    this.refreshSoon();
+    this.cancelSleep('automatic');
+    await this.command('automatic', () => this.api.setAutomatic());
   }
 
   /**
@@ -247,10 +390,11 @@ class RensonFluxDevice extends Device {
    * The end time is stored so the sequence survives an app restart.
    */
   async setSleep(speed, timer) {
-    this.cancelSleep();
+    this.cancelSleep('new sleep');
     const sleep = { speed: Math.round(speed), until: Date.now() + Math.round(timer) * MINUTE };
     await this.setStoreValue('sleep', sleep);
-    this.log(`Sleep started: ${sleep.speed}% for ${timer} min`);
+    this.dlog(`Sleep started: ${sleep.speed}% for ${timer} min, until ${new Date(sleep.until).toISOString()}, `
+      + `about ${Math.ceil(timer / (SLEEP_CHUNK_MINUTES - 1))} command(s) of max ${SLEEP_CHUNK_MINUTES} min`);
     await this.sleepStep(sleep);
   }
 
@@ -263,11 +407,13 @@ class RensonFluxDevice extends Device {
     const sleep = this.getStoreValue('sleep');
     if (!sleep) return;
     if (sleep.until > Date.now()) {
-      this.log('Resuming sleep sequence after restart');
-      this.sleepStep(sleep).catch((err) => this.error('Resuming sleep failed', err.message));
+      this.dlog(`Resuming sleep after restart: ${sleep.speed}% until ${new Date(sleep.until).toISOString()} `
+        + `(${Math.ceil((sleep.until - Date.now()) / MINUTE)} min left)`);
+      this.sleepStep(sleep).catch((err) => this.derror('Resuming sleep failed:', err.message));
     } else {
       // The sleep ended while the app wasn't running; finish it.
-      this.finishSleep().catch((err) => this.error('Finishing sleep failed', err.message));
+      this.dlog(`Sleep ended at ${new Date(sleep.until).toISOString()} while the app was not running, returning to automatic`);
+      this.finishSleep().catch((err) => this.derror('Finishing sleep failed:', err.message));
     }
   }
 
@@ -282,11 +428,11 @@ class RensonFluxDevice extends Device {
     const chunk = Math.min(SLEEP_CHUNK_MINUTES, remaining);
     try {
       await this.api.setManual(sleep.speed, chunk);
-      this.log(`Sleep chunk sent: ${sleep.speed}% for ${chunk} min (${remaining} min left)`);
+      this.dlog(`Sleep chunk sent: ${sleep.speed}% for ${chunk} min (${remaining} min left)`);
       this.refreshSoon();
     } catch (err) {
-      this.error('Sleep chunk failed, retrying in 1 minute', err.message);
-      this.sleepTimer = this.homey.setTimeout(() => this.sleepStep(sleep).catch(this.error), MINUTE);
+      this.derror(`Sleep chunk failed, retrying in 1 minute: ${err.message}`);
+      this.sleepTimer = this.homey.setTimeout(() => this.sleepStep(sleep).catch((e) => this.derror('Sleep step failed:', e.message)), MINUTE);
       return;
     }
 
@@ -295,7 +441,9 @@ class RensonFluxDevice extends Device {
     const delay = remaining <= SLEEP_CHUNK_MINUTES
       ? sleep.until - Date.now()
       : (chunk - 1) * MINUTE;
-    this.sleepTimer = this.homey.setTimeout(() => this.sleepStep(sleep).catch(this.error), Math.max(delay, 1000));
+    const next = Math.max(delay, 1000);
+    this.dlog(`Sleep: next step (${remaining <= SLEEP_CHUNK_MINUTES ? 'back to automatic' : 're-send'}) at ${new Date(Date.now() + next).toISOString()}`);
+    this.sleepTimer = this.homey.setTimeout(() => this.sleepStep(sleep).catch((e) => this.derror('Sleep step failed:', e.message)), next);
   }
 
   async finishSleep() {
@@ -303,38 +451,43 @@ class RensonFluxDevice extends Device {
     await this.unsetStoreValue('sleep');
     try {
       await this.api.setAutomatic();
-      this.log('Sleep finished, back to automatic');
+      this.dlog('Sleep finished, back to automatic');
       this.refreshSoon();
     } catch (err) {
-      this.error('Could not return to automatic after sleep', err.message);
+      this.derror(`Could not return to automatic after sleep: ${err.message}`);
     }
   }
 
-  cancelSleep() {
+  cancelSleep(reason) {
     if (this.sleepTimer) {
       this.homey.clearTimeout(this.sleepTimer);
       this.sleepTimer = null;
-      this.log('Sleep sequence cancelled');
+      this.dlog(`Running sleep cancelled by: ${reason}`);
     }
-    if (this.getStoreValue('sleep')) this.unsetStoreValue('sleep').catch(this.error);
+    if (this.getStoreValue('sleep')) this.unsetStoreValue('sleep').catch((err) => this.derror('Clearing sleep failed:', err.message));
   }
 
   // ---------------------------------------------------------------------------
   // Lifecycle
   // ---------------------------------------------------------------------------
 
-  async onSettings({ newSettings, changedKeys }) {
+  async onSettings({ oldSettings, newSettings, changedKeys }) {
+    const describe = (k, v) => (k === 'api_key' ? maskKey(v) : JSON.stringify(v));
+    this.dlog(`Settings changed: ${changedKeys.map((k) => `${k}: ${describe(k, oldSettings[k])} -> ${describe(k, newSettings[k])}`).join(', ')}`);
     if (changedKeys.includes('ip') || changedKeys.includes('api_key')) {
-      const api = new FluxApi(newSettings.ip, newSettings.api_key);
+      const api = new FluxApi(newSettings.ip, newSettings.api_key, { log: (...args) => this.dlog(...args), verbose: true });
       try {
         await api.getVentilation();
+        this.dlog('New connection settings work');
       } catch (err) {
+        this.derror(`New connection settings rejected: ${err.message}`);
         if (err.statusCode === 401 || err.statusCode === 403) {
           throw new Error(this.homey.__('flux.pair.invalid_key'));
         }
         throw new Error(`${this.homey.__('flux.pair.connection_error')}: ${err.message}`);
       }
-      this.api = api;
+      this.api = new FluxApi(newSettings.ip, newSettings.api_key, { log: (...args) => this.dlog(...args) });
+      this.lastRaw = {};
       this.failures = 0;
       this.homey.setTimeout(() => this.poll(), 500);
     }
@@ -354,12 +507,13 @@ class RensonFluxDevice extends Device {
 
   async onUninit() {
     // Keep the stored sleep sequence so it resumes after a restart.
+    this.dlog(`Stopping (app shutdown/restart)${this.isSleepRunning() ? ', sleep will resume on start' : ''}`);
     this.stopTimers();
   }
 
   async onDeleted() {
     this.stopTimers();
-    this.log('Renson Flux device deleted');
+    this.dlog('Device deleted');
   }
 
 }
