@@ -7,10 +7,16 @@
   "capabilities": [
     "flux_mode",
     "flux_fan_speed",
-    "breeze_active"
+    "breeze_active",
+    "flux_filter_warning",
+    "flux_problem"
   ],
-  "platforms": ["local"],
-  "connectivity": ["lan"],
+  "platforms": [
+    "local"
+  ],
+  "connectivity": [
+    "lan"
+  ],
   "images": {
     "small": "{{driverAssetsPath}}/images/small.png",
     "large": "{{driverAssetsPath}}/images/large.png",

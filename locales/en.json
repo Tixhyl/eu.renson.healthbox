@@ -36,6 +36,24 @@
     "errors": {
       "unreachable": "Cannot reach this Renson Flux",
       "invalid_key": "The API key was rejected, repair the device to enter a new one"
+    },
+    "level": {
+      "low": "Low",
+      "very_low": "Very low",
+      "medium": "Medium",
+      "moderate": "Moderate",
+      "normal": "Normal",
+      "high": "High",
+      "very_high": "Very high",
+      "good": "Good",
+      "fair": "Fair",
+      "bad": "Bad",
+      "poor": "Poor",
+      "excellent": "Excellent"
+    },
+    "preset": {
+      "minimum": "minimum",
+      "maximum": "maximum"
     }
   }
 }

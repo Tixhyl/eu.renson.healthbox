@@ -33,6 +33,24 @@
     "errors": {
       "unreachable": "Kan deze Renson Flux niet bereiken",
       "invalid_key": "De API-sleutel werd geweigerd, herstel het toestel om een nieuwe in te geven"
+    },
+    "level": {
+      "low": "Laag",
+      "very_low": "Zeer laag",
+      "medium": "Gemiddeld",
+      "moderate": "Matig",
+      "normal": "Normaal",
+      "high": "Hoog",
+      "very_high": "Zeer hoog",
+      "good": "Goed",
+      "fair": "Redelijk",
+      "bad": "Slecht",
+      "poor": "Slecht",
+      "excellent": "Uitstekend"
+    },
+    "preset": {
+      "minimum": "minimum",
+      "maximum": "maximum"
     }
   }
 }

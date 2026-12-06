@@ -12,10 +12,23 @@ const MAX_FAILURES_BEFORE_UNAVAILABLE = 3;
 const SLEEP_CHUNK_MINUTES = 120;
 const MINUTE = 60 * 1000;
 const STATS_INTERVAL = 60 * MINUTE;
-const KNOWN_VENTILATION_FIELDS = ['mode', 'percent', 'limits', 'breeze'];
+const KNOWN_VENTILATION_FIELDS = ['mode', 'percent', 'preset', 'limits', 'breeze'];
+const KNOWN_GLOBAL_FIELDS = ['device_details', 'error', 'filter_warning', 'operational'];
+const KNOWN_SENSOR_FIELDS = ['level', 'enable'];
+
+// Paths outside the documented third-party API that the Renson web UI uses on related
+// units (Flux Go, same firmware line). Probed once per start, read-only, with the normal
+// API key, to learn whether live fan data is available in automatic mode.
+const EXPLORE_PATHS = [
+  '/api/v1/thirdparty',
+  '/api/v1/decision',
+  '/api/v1/decision/status',
+  '/api/v1/decision/sensor_values',
+  '/api/v1/filter/current_lifetime',
+];
 const KNOWN_MODES = ['automatic', 'manual'];
 
-const BASE_CAPABILITIES = ['flux_mode', 'flux_fan_speed', 'breeze_active'];
+const BASE_CAPABILITIES = ['flux_mode', 'flux_fan_speed', 'breeze_active', 'flux_filter_warning', 'flux_problem'];
 const SENSOR_CAPABILITIES = {
   co2: 'flux_co2_level',
   voc: 'flux_voc_level',
@@ -70,6 +83,8 @@ class RensonFluxDevice extends Device {
     this.schedulePolling();
 
     this.dlog('Initialized');
+    this.fillInfoFromDiscovery().catch((err) => this.derror('Reading unit info failed:', err.message));
+    this.homey.setTimeout(() => this.exploreApi().catch((err) => this.derror('API exploration failed:', err.message)), 10 * 1000);
   }
 
   async onAdded() {
@@ -137,7 +152,7 @@ class RensonFluxDevice extends Device {
     // While a unit stays offline, only log every 10th failed poll in full.
     this.api.quiet = !this.isLoudFailure(this.failures + 1);
     try {
-      const [ventilation, sensors] = await Promise.all([
+      const [ventilation, sensors, global] = await Promise.all([
         this.api.getVentilation(),
         this.api.getSensors().catch((err) => {
           // Sensors are optional; don't mark the device unavailable for this alone.
@@ -147,13 +162,22 @@ class RensonFluxDevice extends Device {
           }
           return null;
         }),
+        this.api.getGlobal().catch((err) => {
+          if (this.lastRaw.globalError !== err.message) {
+            this.dlog(`Could not read /global (not fatal, logged once until it changes): ${err.message}`);
+            this.lastRaw.globalError = err.message;
+          }
+          return null;
+        }),
       ]);
 
       this.logRawIfChanged('/ventilation', ventilation);
       if (sensors) this.logRawIfChanged('/sensors', sensors);
+      if (global) this.logRawIfChanged('/global', global);
 
       await this.updateVentilation(ventilation);
       if (sensors) await this.updateSensors(sensors);
+      if (global) await this.updateGlobal(global);
 
       if (this.failures > 0) this.dlog(`Connection OK again after ${this.failures} failed poll(s)`);
       this.failures = 0;
@@ -204,8 +228,13 @@ class RensonFluxDevice extends Device {
 
   async updateVentilation(data) {
     const mode = data.mode ? String(data.mode).toLowerCase() : null;
+    // Only reported in manual mode; in automatic mode the third-party API gives no speed.
     const percent = typeof data.percent === 'number' ? Math.round(data.percent) : null;
-    const breeze = Boolean(data.breeze && data.breeze.enable);
+    const preset = data.preset ? String(data.preset).toLowerCase() : null;
+    // Breeze is only reported in automatic mode. When it is missing, keep the last known
+    // state instead of switching it off (which fired breeze on/off triggers on every mode change).
+    const breezeReported = Boolean(data.breeze && typeof data.breeze === 'object');
+    const breeze = breezeReported ? Boolean(data.breeze.enable) : this.last.breeze;
 
     // Shape checks: anything unexpected is logged once, so the driver can be adjusted.
     const unknownFields = Object.keys(data).filter((k) => !KNOWN_VENTILATION_FIELDS.includes(k));
@@ -216,20 +245,28 @@ class RensonFluxDevice extends Device {
     this.warnOnce('mode', modeWarning);
     this.warnOnce('percent', (data.percent !== undefined && data.percent !== null && typeof data.percent !== 'number')
       ? `"percent" is not a number: ${JSON.stringify(data.percent)}` : null);
-    this.warnOnce('breeze', data.breeze === undefined ? '/ventilation has no "breeze" field, breeze shown as off' : null);
+    if (!breezeReported && !this.loggedBreezeMissing) {
+      this.loggedBreezeMissing = true;
+      this.dlog(`/ventilation has no "breeze" field in mode "${mode}", keeping the last known breeze state`);
+    }
+    if (mode === 'automatic' && percent === null && !this.loggedNoAutoPercent) {
+      this.loggedNoAutoPercent = true;
+      this.dlog('Automatic mode: the third-party API reports no fan percentage, so fan speed stays empty');
+    }
 
     let modeText = this.homey.__('flux.mode.unknown');
     if (mode === 'automatic') modeText = this.homey.__('flux.mode.automatic');
     else if (mode === 'manual') {
-      modeText = percent !== null
-        ? `${this.homey.__('flux.mode.manual')} (${percent}%)`
-        : this.homey.__('flux.mode.manual');
+      let detail = null;
+      if (preset && preset !== 'unknown') detail = this.translate(`flux.preset.${preset}`, preset);
+      else if (percent !== null) detail = `${percent}%`;
+      modeText = detail ? `${this.homey.__('flux.mode.manual')} (${detail})` : this.homey.__('flux.mode.manual');
     } else if (mode) modeText = titleCase(mode);
 
     this.mode = mode;
     await this.setCap('flux_mode', modeText);
     await this.setCap('flux_fan_speed', percent);
-    await this.setCap('breeze_active', breeze);
+    if (breeze !== undefined) await this.setCap('breeze_active', breeze);
 
     // Triggers (only on real changes, not on the first poll after start)
     if (this.last.modeText !== undefined && this.last.modeText !== modeText) {
@@ -239,7 +276,7 @@ class RensonFluxDevice extends Device {
     if (this.last.percent !== undefined && percent !== null && this.last.percent !== percent) {
       this.fireTrigger('flux_fan_speed_changed', { speed: percent });
     }
-    if (this.last.breeze !== undefined && this.last.breeze !== breeze) {
+    if (breezeReported && this.last.breeze !== undefined && this.last.breeze !== breeze) {
       this.fireTrigger(breeze ? 'flux_breeze_activated' : 'flux_breeze_deactivated');
     }
     this.last.modeText = modeText;
@@ -265,8 +302,12 @@ class RensonFluxDevice extends Device {
       const sensor = data[key];
       const raw = sensor && sensor.level;
       if (sensor && typeof sensor === 'object') {
-        const extra = Object.keys(sensor).filter((k) => k !== 'level');
+        const extra = Object.keys(sensor).filter((k) => !KNOWN_SENSOR_FIELDS.includes(k));
         this.warnOnce(`sensorFields_${key}`, extra.length ? `Sensor "${key}" has extra fields (e.g. a numeric value?): ${JSON.stringify(sensor)}` : null);
+      }
+      if (sensor && sensor.enable === false) {
+        this.warnOnce(`sensorMissing_${key}`, `Sensor "${key}" is disabled/not installed: ${JSON.stringify(sensor)}`);
+        continue;
       }
       if (!raw) {
         // Sensor not installed: no tile for it
@@ -279,7 +320,11 @@ class RensonFluxDevice extends Device {
         await this.addCapability(capability).catch((err) => this.derror(`addCapability ${capability} failed:`, err.message));
       }
 
-      const level = titleCase(raw);
+      const levelKey = `flux.level.${String(raw).toLowerCase()}`;
+      const translated = this.homey.__(levelKey);
+      const hasText = Boolean(translated) && translated !== levelKey;
+      const level = hasText ? translated : titleCase(raw);
+      if (!hasText) this.warnOnce(`levelText_${key}_${raw}`, `No translation for sensor level "${raw}", shown as "${level}"`);
       await this.setCap(capability, level);
 
       const lastKey = `sensor_${key}`;
@@ -289,6 +334,87 @@ class RensonFluxDevice extends Device {
       }
       this.last[lastKey] = level;
     }
+  }
+
+  /** Translated text for a locale key, or the raw value in title case if there is none. */
+  translate(key, fallback) {
+    const text = this.homey.__(key);
+    return (text && text !== key) ? text : titleCase(fallback);
+  }
+
+  async updateGlobal(data) {
+    const unknownFields = Object.keys(data).filter((k) => !KNOWN_GLOBAL_FIELDS.includes(k));
+    this.warnOnce('globalFields', unknownFields.length ? `/global has fields the driver does not use yet: ${unknownFields.join(', ')}` : null);
+
+    if (typeof data.filter_warning === 'boolean') {
+      const filter = data.filter_warning;
+      await this.setCap('flux_filter_warning', filter);
+      if (this.last.filter !== undefined && this.last.filter !== filter) {
+        this.dlog(`Filter warning ${filter ? 'ON' : 'off'}`);
+        if (filter) this.fireTrigger('flux_filter_warning_on');
+      }
+      this.last.filter = filter;
+    }
+
+    if (typeof data.error === 'boolean' || typeof data.operational === 'boolean') {
+      const problem = data.error === true || data.operational === false;
+      await this.setCap('flux_problem', problem);
+      if (this.last.problem !== undefined && this.last.problem !== problem) {
+        this.dlog(`Unit problem state ${problem ? 'ON' : 'off'} (error=${data.error}, operational=${data.operational})`);
+        if (problem) this.fireTrigger('flux_problem_on');
+      }
+      this.last.problem = problem;
+    }
+
+    // Keep the identity labels in the settings up to date.
+    const details = data.device_details || {};
+    const updates = {};
+    if (details.serial && this.getSetting('serial') !== String(details.serial)) updates.serial = String(details.serial);
+    if (details.warranty_number && this.getSetting('warranty_number') !== String(details.warranty_number)) {
+      updates.warranty_number = String(details.warranty_number);
+    }
+    if (Object.keys(updates).length) {
+      this.dlog(`Unit info from /global: ${JSON.stringify(updates)}`);
+      await this.setSettings(updates).catch((err) => this.derror('Saving unit info failed:', err.message));
+    }
+  }
+
+  /** Model and firmware only come from the discovery reply; fill them in for devices paired before v1.6.1. */
+  async fillInfoFromDiscovery() {
+    const id = this.getStoreValue('discovery_id');
+    const firmware = this.getSetting('firmware');
+    if (!id || (firmware && firmware !== '-')) return;
+    this.dlog('Reading model/firmware from the discovery reply');
+    const found = await discoverFluxDevices({ duration: 4000, log: (...args) => this.dlog(...args) });
+    const match = found.find((d) => d.id === id);
+    if (!match) {
+      this.dlog(`Unit ${id} did not answer discovery, model/firmware stay unknown`);
+      return;
+    }
+    const updates = {};
+    if (match.model) updates.model = match.model;
+    if (match.firmware) updates.firmware = match.firmware;
+    if (match.serial) updates.serial = match.serial;
+    this.dlog(`Unit info from discovery: ${JSON.stringify(updates)}`);
+    if (Object.keys(updates).length) await this.setSettings(updates);
+  }
+
+  /**
+   * Diagnostics: once per start, read a few endpoints outside the third-party API
+   * (read-only GETs with the normal API key) and log what they return. This tells
+   * us whether live fan data (speed, flow, rpm) is available in automatic mode.
+   */
+  async exploreApi() {
+    const api = new FluxApi(this.getSetting('ip'), this.getSetting('api_key'), {
+      log: (...args) => this.dlog('[Explore]', ...args), verbose: true, timeout: 5000,
+    });
+    this.dlog(`[Explore] Checking ${EXPLORE_PATHS.length} extra endpoints for live fan data (diagnostics only)`);
+    const summary = [];
+    for (const path of EXPLORE_PATHS) {
+      const result = await api.explore(path);
+      summary.push(`${path}=${result.status}`);
+    }
+    this.dlog(`[Explore] Done: ${summary.join(', ')}`);
   }
 
   /** Logs a message once per key, and again only when the message changes. */

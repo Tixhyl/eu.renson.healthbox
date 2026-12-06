@@ -87,10 +87,15 @@ function broadcast({ duration = 5000, log = () => {} } = {}) {
         ip,
         type: pick(json, ['Device', 'device', 'type']) || '',
         name: pick(json, ['Description', 'description', 'name']),
+        // e.g. {"Device":"FLUX","subtype":"FLUX 650 WALL","Firmwareversion":"2.8.2","serial":"...","warranty_number":"..."}
+        model: pick(json, ['subtype', 'Subtype', 'model']),
+        firmware: pick(json, ['Firmwareversion', 'FirmwareVersion', 'firmware']),
+        serial: pick(json, ['serial', 'Serial', 'serial_number']),
         id: idInfo.value,
         raw: json,
       };
-      log(`[Discovery] Parsed: ip=${entry.ip}, type=${entry.type || '<none>'}, name=${entry.name || '<none>'}, id=${entry.id || '<none>'}${idInfo.key ? ` (from "${idInfo.key}")` : ''}`);
+      log(`[Discovery] Parsed: ip=${entry.ip}, type=${entry.type || '<none>'}, `
+        + `name=${entry.name || '<none>'}, model=${entry.model || '<none>'}, firmware=${entry.firmware || '<none>'}, id=${entry.id || '<none>'}${idInfo.key ? ` (from "${idInfo.key}")` : ''}`);
       found.set(ip, entry);
     });
 

@@ -3,7 +3,7 @@
   "title": { "en": "Fan speed", "nl": "Ventilatorsnelheid" },
   "units": { "en": "%" },
   "min": 0,
-  "max": 100,
+  "max": 200,
   "decimals": 0,
   "getable": true,
   "setable": false,

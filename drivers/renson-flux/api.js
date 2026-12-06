@@ -86,7 +86,11 @@ class FluxApi {
     return `ip=${this.ip || '<empty>'}, key=${maskKey(this.apiKey)}, timeout=${this.timeout}ms`;
   }
 
-  request(method, endpoint, body) {
+  /**
+   * @param {string} endpoint path below /api/v1/thirdparty, or a full path when absolute is true
+   */
+  request(method, endpoint, body, { absolute = false } = {}) {
+    const fullPath = absolute ? endpoint : `${BASE_PATH}${endpoint}`;
     return new Promise((resolve, reject) => {
       const tag = `[Flux API ${this.ip || '?'}]`;
       if (!this.ip) {
@@ -106,13 +110,13 @@ class FluxApi {
 
       const isWrite = method !== 'GET';
       if (isWrite || this.verbose) {
-        this.log(`${tag} -> ${method} https://${this.ip}${BASE_PATH}${endpoint} key=${maskKey(this.apiKey)}${payload ? ` body=${payload}` : ''}`);
+        this.log(`${tag} -> ${method} https://${this.ip}${fullPath} key=${maskKey(this.apiKey)}${payload ? ` body=${payload}` : ''}`);
       }
 
       const req = https.request({
         host: this.ip,
         port: 443,
-        path: `${BASE_PATH}${endpoint}`,
+        path: fullPath,
         method,
         headers,
         agent: insecureAgent,
@@ -174,6 +178,20 @@ class FluxApi {
       return response.data;
     }
     return response || {};
+  }
+
+  /**
+   * Diagnostics only: GETs a path outside the documented third-party API (with the
+   * normal API key) and returns { status, body } instead of throwing. Used to find out
+   * whether the unit exposes live fan data that the third-party API leaves out.
+   */
+  async explore(path) {
+    try {
+      const body = await this.request('GET', path, undefined, { absolute: true });
+      return { status: 200, body };
+    } catch (err) {
+      return { status: err.statusCode || err.code || 'error', body: err.body || err.message };
+    }
   }
 
   async getGlobal() {

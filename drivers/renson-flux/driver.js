@@ -4,11 +4,15 @@ const { Driver } = require('homey');
 const { FluxApi, maskKey } = require('./api');
 const { discoverFluxDevices, pickWithKey } = require('./discovery');
 
+function titleCase(value) {
+  return String(value).toLowerCase().replace(/(^|\s)\S/g, (c) => c.toUpperCase());
+}
+
 const IPV4 = /^((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/;
 
+// warranty_number first: it is also the id in the discovery reply, used to find the unit after an IP change.
 const SERIAL_KEYS = [
-  'serial', 'serial_number', 'serialNumber', 'sn',
-  'warranty_number', 'warrantyNumber', 'mac', 'mac_address', 'macAddress', 'device_id', 'deviceId', 'id',
+  'warranty_number', 'warrantyNumber', 'serial', 'serial_number', 'serialNumber', 'sn', 'mac', 'mac_address', 'macAddress', 'device_id', 'deviceId', 'id',
 ];
 const NAME_KEYS = ['name', 'device_name', 'deviceName', 'description', 'model', 'product'];
 
@@ -66,6 +70,8 @@ class RensonFluxDriver extends Driver {
       .registerRunListener(this.flowListener('condition', 'flux_breeze_active', async (args) => args.device.getCapabilityValue('breeze_active') === true));
     flow.getConditionCard('flux_sleep_running')
       .registerRunListener(this.flowListener('condition', 'flux_sleep_running', async (args) => args.device.isSleepRunning()));
+    flow.getConditionCard('flux_filter_warning_active')
+      .registerRunListener(this.flowListener('condition', 'flux_filter_warning_active', async (args) => args.device.getCapabilityValue('flux_filter_warning') === true));
   }
 
   async logHomeyAddress(tag) {
@@ -139,26 +145,42 @@ class RensonFluxDriver extends Driver {
       this.log(`${tag} /sensors not readable (not fatal): ${err.message}`);
     }
 
-    const serialInfo = pickWithKey(global, SERIAL_KEYS);
-    let serial = serialInfo.value;
-    if (serial) {
-      this.log(`${tag} Unique id from /global field "${serialInfo.key}": ${serial}`);
+    // The Flux nests its identity: { device_details: { device_type, serial, warranty_number }, ... }
+    const details = (global.device_details && typeof global.device_details === 'object') ? global.device_details : {};
+    let idInfo = pickWithKey(details, SERIAL_KEYS);
+    let idSource = '/global device_details';
+    if (!idInfo.value) {
+      idInfo = pickWithKey(global, SERIAL_KEYS);
+      idSource = '/global';
+    }
+    let uniqueId = idInfo.value;
+    if (uniqueId) {
+      this.log(`${tag} Unique id from ${idSource} field "${idInfo.key}": ${uniqueId}`);
     } else if (discovered && discovered.id) {
-      serial = discovered.id;
-      this.log(`${tag} No serial in /global, using id from discovery reply: ${serial}`);
+      uniqueId = discovered.id;
+      this.log(`${tag} No id in /global, using id from discovery reply: ${uniqueId}`);
     } else {
       this.log(`${tag} WARNING: no serial found in /global or discovery; falling back to the IP as unique id. `
         + 'The same unit could then be added twice if its IP changes.');
     }
 
+    const info = {
+      model: (discovered && discovered.model) || details.device_type || '-',
+      firmware: (discovered && discovered.firmware) || '-',
+      serial: details.serial || (discovered && discovered.serial) || '-',
+      warranty_number: details.warranty_number || (discovered && discovered.id) || '-',
+    };
+    this.log(`${tag} Unit info: ${JSON.stringify(info)}`);
+
     const nameInfo = pickWithKey(global, NAME_KEYS);
     let name = nameInfo.value;
-    if (name) this.log(`${tag} Name from /global field "${nameInfo.key}": ${name}`);
-    else if (discovered && discovered.name) {
-      name = discovered.name;
-      this.log(`${tag} Name from discovery reply: ${name}`);
+    if (name) {
+      this.log(`${tag} Name from /global field "${nameInfo.key}": ${name}`);
+    } else if (discovered && discovered.model) {
+      name = `Renson ${titleCase(discovered.model)}`;
+      this.log(`${tag} Name from discovery model "${discovered.model}": ${name}`);
     } else {
-      name = `Renson Flux (${ip})`;
+      name = 'Renson Flux';
       this.log(`${tag} No name found, using default: ${name}`);
     }
 
@@ -166,14 +188,18 @@ class RensonFluxDriver extends Driver {
       name,
       data: {
         // Prefer a hardware id so the same unit can't be added twice and survives IP changes.
-        id: serial ? `flux-${serial}` : `flux-ip-${ip}`,
+        id: uniqueId ? `flux-${uniqueId}` : `flux-ip-${ip}`,
       },
       settings: {
         ip,
         api_key: apiKey,
+        model: info.model,
+        firmware: info.firmware,
+        serial: info.serial,
+        warranty_number: info.warranty_number,
       },
       store: {
-        discovery_id: (discovered && discovered.id) || serial || null,
+        discovery_id: (discovered && discovered.id) || uniqueId || null,
       },
     };
 

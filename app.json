@@ -341,6 +341,34 @@
             "filter": "driver_id=renson-flux"
           }
         ]
+      },
+      {
+        "id": "flux_filter_warning_on",
+        "title": {
+          "en": "Filter needs replacing",
+          "nl": "Filter moet vervangen worden"
+        },
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=renson-flux"
+          }
+        ]
+      },
+      {
+        "id": "flux_problem_on",
+        "title": {
+          "en": "Unit reports a problem",
+          "nl": "Toestel meldt een probleem"
+        },
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=renson-flux"
+          }
+        ]
       }
     ],
     "actions": [
@@ -904,6 +932,20 @@
             "filter": "driver_id=renson-flux"
           }
         ]
+      },
+      {
+        "id": "flux_filter_warning_active",
+        "title": {
+          "en": "Filter warning is !{{|not}} active",
+          "nl": "Filterwaarschuwing is !{{|niet}} actief"
+        },
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=renson-flux"
+          }
+        ]
       }
     ]
   },
@@ -1122,7 +1164,9 @@
       "capabilities": [
         "flux_mode",
         "flux_fan_speed",
-        "breeze_active"
+        "breeze_active",
+        "flux_filter_warning",
+        "flux_problem"
       ],
       "platforms": [
         "local"
@@ -1230,6 +1274,51 @@
               "label": {
                 "en": "Upper limit",
                 "nl": "Bovengrens"
+              },
+              "value": "-"
+            }
+          ]
+        },
+        {
+          "type": "group",
+          "label": {
+            "en": "Unit information",
+            "nl": "Toestelinformatie"
+          },
+          "children": [
+            {
+              "id": "model",
+              "type": "label",
+              "label": {
+                "en": "Model",
+                "nl": "Model"
+              },
+              "value": "-"
+            },
+            {
+              "id": "firmware",
+              "type": "label",
+              "label": {
+                "en": "Firmware",
+                "nl": "Firmware"
+              },
+              "value": "-"
+            },
+            {
+              "id": "serial",
+              "type": "label",
+              "label": {
+                "en": "Serial number",
+                "nl": "Serienummer"
+              },
+              "value": "-"
+            },
+            {
+              "id": "warranty_number",
+              "type": "label",
+              "label": {
+                "en": "Warranty number",
+                "nl": "Garantienummer"
               },
               "value": "-"
             }
@@ -1345,13 +1434,41 @@
         "en": "%"
       },
       "min": 0,
-      "max": 100,
+      "max": 200,
       "decimals": 0,
       "getable": true,
       "setable": false,
       "insights": true,
       "uiComponent": "sensor",
       "icon": "/assets/rpm.svg"
+    },
+    "flux_filter_warning": {
+      "type": "boolean",
+      "title": {
+        "en": "Filter warning",
+        "nl": "Filterwaarschuwing"
+      },
+      "titleTrue": {
+        "en": "Replace filter",
+        "nl": "Filter vervangen"
+      },
+      "titleFalse": {
+        "en": "OK",
+        "nl": "OK"
+      },
+      "insightsTitleTrue": {
+        "en": "Filter warning on",
+        "nl": "Filterwaarschuwing aan"
+      },
+      "insightsTitleFalse": {
+        "en": "Filter warning off",
+        "nl": "Filterwaarschuwing uit"
+      },
+      "getable": true,
+      "setable": false,
+      "insights": true,
+      "uiComponent": "sensor",
+      "icon": "/assets/airquality.svg"
     },
     "flux_humidity_level": {
       "type": "string",
@@ -1374,6 +1491,34 @@
       "setable": false,
       "uiComponent": "sensor",
       "icon": "/assets/time.svg"
+    },
+    "flux_problem": {
+      "type": "boolean",
+      "title": {
+        "en": "Unit problem",
+        "nl": "Probleem toestel"
+      },
+      "titleTrue": {
+        "en": "Problem",
+        "nl": "Probleem"
+      },
+      "titleFalse": {
+        "en": "OK",
+        "nl": "OK"
+      },
+      "insightsTitleTrue": {
+        "en": "Unit reports a problem",
+        "nl": "Toestel meldt een probleem"
+      },
+      "insightsTitleFalse": {
+        "en": "Unit OK",
+        "nl": "Toestel OK"
+      },
+      "getable": true,
+      "setable": false,
+      "insights": true,
+      "uiComponent": "sensor",
+      "icon": "/assets/frost.svg"
     },
     "flux_voc_level": {
       "type": "string",
