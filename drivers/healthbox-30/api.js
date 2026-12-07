@@ -2,7 +2,7 @@
 
 'use strict';
 
-const axios = require('axios');
+const http = require('http');
 
 /** Shows only the start and end of a key, so logs never contain the whole key. */
 function maskKey(key) {
@@ -50,39 +50,61 @@ class HealthboxApi {
     this.verbose = verbose;
   }
 
+  /**
+   * One HTTP request with Node's own http module (axios used ~16 MB of memory for this).
+   * body: an object (sent as JSON) or an already serialised string. Resolves with the parsed JSON
+   * (or the text when it is not JSON); a non-2xx status or a network error throws a HealthboxApiError.
+   */
   async request(method, path, body, { timeout = this.timeout, quiet = false } = {}) {
     const url = `http://${this.ip}${path}`;
     const started = Date.now();
+    let response;
     try {
-      const response = await axios({
-        method,
-        url,
-        data: body,
-        timeout,
-        headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
-        // Accept every status, so we can log it before deciding.
-        validateStatus: () => true,
-      });
-      const ms = Date.now() - started;
-      if (this.verbose && !quiet) {
-        const text = typeof response.data === 'string' ? response.data : JSON.stringify(response.data);
-        this.log(`[API] ${method} ${path} -> ${response.status} in ${ms}ms: ${String(text).slice(0, 1500)}`);
-      }
-      if (response.status < 200 || response.status >= 300) {
-        throw new HealthboxApiError(`${method} ${path} answered HTTP ${response.status}`, {
-          statusCode: response.status,
-          body: response.data,
-        });
-      }
-      return response.data;
+      response = await this.send(method, url, body, timeout);
     } catch (err) {
-      if (err instanceof HealthboxApiError) throw err;
       const hint = networkHint(err.code);
       throw new HealthboxApiError(
         `${method} ${url} failed after ${Date.now() - started}ms: ${err.code || ''} ${err.message}${hint ? ` (${hint})` : ''}`.replace(/\s+/g, ' '),
         { code: err.code },
       );
     }
+    if (this.verbose && !quiet) {
+      this.log(`[API] ${method} ${path} -> ${response.status} in ${Date.now() - started}ms: ${response.text.slice(0, 1500)}`);
+    }
+    let data = response.text;
+    try {
+      data = response.text ? JSON.parse(response.text) : '';
+    } catch (err) { /* not JSON: keep the text */ }
+    if (response.status < 200 || response.status >= 300) {
+      throw new HealthboxApiError(`${method} ${path} answered HTTP ${response.status}`, { statusCode: response.status, body: data });
+    }
+    return data;
+  }
+
+  send(method, url, body, timeout) {
+    return new Promise((resolve, reject) => {
+      let payload;
+      if (body !== undefined) payload = typeof body === 'string' ? body : JSON.stringify(body);
+      const headers = { Accept: 'application/json' };
+      if (payload !== undefined) {
+        headers['Content-Type'] = 'application/json';
+        headers['Content-Length'] = Buffer.byteLength(payload);
+      }
+      const req = http.request(url, { method, headers }, (res) => {
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () => resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString('utf8') }));
+        res.on('error', reject);
+      });
+      req.setTimeout(timeout, () => {
+        const err = new Error(`timeout of ${timeout}ms exceeded`);
+        err.code = 'ETIMEDOUT';
+        req.destroy(err);
+      });
+      req.on('error', reject);
+      if (payload !== undefined) req.write(payload);
+      req.end();
+    });
   }
 
   /** Everything the Healthbox knows: device info, rooms with their sensors, the global air quality. */
