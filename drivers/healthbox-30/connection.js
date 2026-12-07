@@ -1,9 +1,8 @@
 'use strict';
 
 const {
-  HealthboxApi, maskKey, warrantyNumberOf, roomsOf, roomFingerprint,
+  HealthboxApi, maskKey, warrantyNumberOf, roomsOf,
 } = require('./api');
-const { scanSubnet } = require('./discovery');
 
 // Settings every device of one Healthbox shares (Homey has one settings schema per driver).
 const SHARED_SETTINGS = ['ip', 'api_key', 'auto_ip', 'poll_interval'];
@@ -42,7 +41,6 @@ class HealthboxConnection {
     this.rediscoveryAttempts = 0;
     this.lastCurrent = null;
     this.lastRoomSummary = '';
-    this.fingerprint = '';
     this.lastSuccessAt = null;
     this.lastError = null;
     this.polling = false;
@@ -111,8 +109,6 @@ class HealthboxConnection {
       return;
     }
     this.adopt(source.getSettings(), `"${source.getName()}"`);
-    const known = devices.map((device) => device.getStoreValue('fingerprint')).find(Boolean);
-    if (known && !this.fingerprint) this.fingerprint = known;
     await this.syncSettings();
     this.log(`Started for ${devices.length} device(s): ${devices.map((d) => `"${d.getName()}" (${d.isBox() ? 'unit' : `room ${d.roomId}`})`).join(', ')}`);
     this.restartPolling(0);
@@ -275,13 +271,7 @@ class HealthboxConnection {
       this.lastCurrent = current;
       this.lastSuccessAt = new Date();
       this.lastError = null;
-      if (!this.identityLogged) {
-        this.identityLogged = true;
-        this.log(`Healthbox reports type ${current.device_type || (current.global && current.global.device_type) || '?'}, `
-          + `warranty number in its data: ${reportedId ? 'yes' : 'no (recognised by its room names when searching)'}`);
-      }
       this.logRoomsIfChanged(current);
-      await this.rememberFingerprint(current);
 
       const rooms = this.roomDevices;
       const box = this.boxDevice;
@@ -309,22 +299,6 @@ class HealthboxConnection {
     } finally {
       this.polling = false;
     }
-  }
-
-  /** Saved on the devices, so the Healthbox can be recognised by a subnet scan even after a restart. */
-  async rememberFingerprint(current) {
-    const fingerprint = roomFingerprint(current);
-    if (!fingerprint || fingerprint === this.fingerprint) return;
-    this.fingerprint = fingerprint;
-    await Promise.all([...this.devices].map((device) => device.setStoreValue('fingerprint', fingerprint).catch(() => {})));
-  }
-
-  /** Is this /data/current answer from this Healthbox? */
-  isThisHealthbox(current) {
-    if (!current || typeof current !== 'object' || !current.room) return false;
-    const id = warrantyNumberOf(current);
-    if (id) return id === this.id;
-    return Boolean(this.fingerprint) && roomFingerprint(current) === this.fingerprint;
   }
 
   partialFailure(what, err) {
@@ -377,16 +351,10 @@ class HealthboxConnection {
     try {
       this.log(`Searching the network for this Healthbox (${reason})`);
       const found = await this.driver.discover();
-      let me = found.find((healthbox) => healthbox.id === this.id);
-      if (!me && this.ip) {
-        // No broadcast answer (filtered, or the app runs in Docker): ask the addresses around the old IP.
-        this.log(`Broadcast found it not (${found.length} other Healthbox(es) answered), scanning the network around ${this.ip}`);
-        const hit = await scanSubnet({ around: this.ip, match: (current) => this.isThisHealthbox(current), log: (...args) => this.log(...args) });
-        if (hit) me = { id: this.id, ip: hit.ip };
-      }
+      const me = found.find((healthbox) => healthbox.id === this.id);
       if (!me) {
         const next = REDISCOVERY_BACKOFF_MS[Math.min(this.rediscoveryAttempts, REDISCOVERY_BACKOFF_MS.length) - 1];
-        this.log(`Not found; next search in ${next / 60000} min`);
+        this.log(`Not found by discovery (${found.length} other Healthbox(es) answered); next search in ${next / 60000} min`);
       } else if (me.ip === this.ip) {
         this.log(`Discovery finds it at the same IP ${this.ip}, so the IP did not change`);
         await this.setInfo(me);

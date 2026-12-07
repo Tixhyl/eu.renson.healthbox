@@ -4,7 +4,7 @@ const { Driver } = require('homey');
 const {
   HealthboxApi, maskKey, warrantyNumberOf, deviceNameOf, roomsOf,
 } = require('./api');
-const { discoverHealthboxes, scanSubnet } = require('./discovery');
+const { discoverHealthboxes } = require('./discovery');
 const { HealthboxConnection } = require('./connection');
 
 const BOX_CAPABILITIES = [
@@ -210,7 +210,7 @@ class HealthboxDriver extends Driver {
       step('ok', 'reach_ok', { ip, ms: Date.now() - started });
     } catch (err) {
       step('fail', 'reach_fail', { ip, reason: err.message.replace(/^.*?failed after \d+ms: /, '') });
-      const found = await this.findHealthbox(connection, ip);
+      const found = await this.findHealthbox(connection);
       if (!found) {
         step('fail', 'search_fail');
         return result;
@@ -228,7 +228,6 @@ class HealthboxDriver extends Driver {
       return result;
     }
     if (reportedId) step('ok', 'same_id', { id: reportedId });
-    else if (connection.isThisHealthbox(current)) step('ok', 'same_rooms');
     else step('warn', 'identity_unknown');
 
     // 3. The API key. Testing a key means sending it to the Healthbox.
@@ -268,19 +267,13 @@ class HealthboxDriver extends Driver {
     return result;
   }
 
-  /** Broadcast first, then a scan of the network around the old address. */
-  async findHealthbox(connection, aroundIp) {
+  /** Looks this Healthbox up with the Renson broadcast. Resolves with { ip, current } or null. */
+  async findHealthbox(connection) {
     const found = await this.discover();
     const me = found.find((healthbox) => healthbox.id === connection.id);
-    if (me) {
-      const current = await new HealthboxApi(me.ip, { timeout: 8000 }).getCurrent().catch(() => null);
-      if (current) return { ip: me.ip, current };
-    }
-    return scanSubnet({
-      around: aroundIp || connection.ip,
-      match: (current) => connection.isThisHealthbox(current),
-      log: (...args) => this.log(`[Healthbox ${connection.id}]`, ...args),
-    });
+    if (!me) return null;
+    const current = await new HealthboxApi(me.ip, { timeout: 8000 }).getCurrent().catch(() => null);
+    return current ? { ip: me.ip, current } : null;
   }
 
   async buildDevices({

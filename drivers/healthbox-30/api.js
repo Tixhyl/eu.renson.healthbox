@@ -177,12 +177,6 @@ function roomsOf(current) {
     .map(([id, room]) => ({ id: String(id), name: room.name, data: room }));
 }
 
-/** The room names, sorted: recognises a Healthbox that does not report its warranty number. */
-function roomFingerprint(current) {
-  const names = roomsOf(current).map((room) => String(room.name || '').trim()).filter(Boolean).sort();
-  return names.length ? names.join('|') : '';
-}
-
 module.exports = {
-  HealthboxApi, HealthboxApiError, maskKey, warrantyNumberOf, deviceNameOf, roomsOf, roomFingerprint,
+  HealthboxApi, HealthboxApiError, maskKey, warrantyNumberOf, deviceNameOf, roomsOf,
 };
