@@ -24,10 +24,7 @@
   },
   "pair": [
     {
-      "id": "connect",
-      "navigation": {
-        "next": "list_devices"
-      }
+      "id": "connect"
     },
     {
       "id": "list_devices",

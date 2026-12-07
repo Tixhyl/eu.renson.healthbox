@@ -2,12 +2,18 @@
   .flux-wrapper { display: flex; flex-direction: column; gap: 12px; }
   .flux-discovered { display: flex; flex-direction: column; gap: 6px; }
   .flux-discovered button { text-align: left; }
+  .flux-discovered button.is-selected { outline: 2px solid var(--homey-color-blue-500, #00275b); }
   .flux-status { font-size: 0.9em; opacity: 0.8; }
   .flux-hint { font-size: 0.85em; opacity: 0.7; }
+  .flux-steps { margin: 0; padding-left: 1.2em; font-size: 0.9em; }
 </style>
 
 <div class="flux-wrapper">
-  <p class="homey-subtitle" data-i18n="flux.pair.intro"></p>
+  <ol class="flux-steps">
+    <li data-i18n="flux.pair.step_select"></li>
+    <li data-i18n="flux.pair.step_key"></li>
+    <li data-i18n="flux.pair.step_connect"></li>
+  </ol>
 
   <div>
     <div class="flux-status" id="discover-status" data-i18n="flux.pair.searching"></div>
@@ -27,6 +33,7 @@
   </fieldset>
 
   <button class="homey-button-primary-full" id="connect" data-i18n="flux.pair.connect"></button>
+  <p class="flux-hint" id="connect-hint"></p>
 </div>
 
 <script type="application/javascript">
@@ -34,11 +41,28 @@
     var ipInput = document.getElementById('ip');
     var keyInput = document.getElementById('apiKey');
     var connectButton = document.getElementById('connect');
+    var connectHint = document.getElementById('connect-hint');
     var status = document.getElementById('discover-status');
     var list = document.getElementById('discovered');
     var isRepair = false;
+    var busy = false;
+
+    // Screen actions go to the app log, so a diagnostics report shows what the user did.
+    function uiLog(message) {
+      Homey.emit('uiLog', message).catch(function () { /* logging is best effort */ });
+    }
+
+    function updateButton() {
+      var hasIp = ipInput.value.trim().length > 0;
+      var hasKey = keyInput.value.trim().length > 0;
+      connectButton.disabled = busy || !hasIp || !hasKey;
+      if (!hasIp) connectHint.textContent = Homey.__('flux.pair.need_ip');
+      else if (!hasKey) connectHint.textContent = Homey.__('flux.pair.need_key');
+      else connectHint.textContent = '';
+    }
 
     Homey.setTitle(Homey.__('flux.pair.title'));
+    uiLog('connect screen opened');
 
     // In a repair session the driver offers the current settings.
     Homey.emit('getSettings').then(function (settings) {
@@ -46,35 +70,52 @@
       isRepair = true;
       if (settings.ip) ipInput.value = settings.ip;
       if (settings.apiKey) keyInput.value = settings.apiKey;
+      updateButton();
     }).catch(function () { /* pairing: no settings yet */ });
 
     Homey.emit('discover').then(function (devices) {
       list.innerHTML = '';
       if (!devices || devices.length === 0) {
         status.textContent = Homey.__('flux.pair.none_found');
+        uiLog('discovery shown: nothing found');
         return;
       }
       status.textContent = Homey.__('flux.pair.found');
+      uiLog('discovery shown: ' + devices.length + ' unit(s)');
       devices.forEach(function (device) {
         var button = document.createElement('button');
         button.className = 'homey-button-secondary-full';
         button.textContent = device.name + ' (' + device.ip + ')';
         button.addEventListener('click', function () {
           ipInput.value = device.ip;
+          Array.prototype.forEach.call(list.children, function (b) { b.classList.remove('is-selected'); });
+          button.classList.add('is-selected');
+          uiLog('unit selected: ' + device.ip);
+          updateButton();
           keyInput.focus();
         });
         list.appendChild(button);
       });
-      if (devices.length === 1 && !ipInput.value) ipInput.value = devices[0].ip;
-    }).catch(function () {
+      if (devices.length === 1 && !ipInput.value) {
+        ipInput.value = devices[0].ip;
+        list.children[0].classList.add('is-selected');
+        updateButton();
+        keyInput.focus();
+      }
+    }).catch(function (err) {
       status.textContent = Homey.__('flux.pair.none_found');
+      uiLog('discovery failed in screen: ' + (err && err.message ? err.message : String(err)));
     });
 
-    connectButton.addEventListener('click', function () {
+    function connect() {
+      if (connectButton.disabled) return;
+      busy = true;
+      updateButton();
       connectButton.classList.add('is-loading');
-      connectButton.disabled = true;
+      uiLog('connect pressed (ip ' + ipInput.value.trim() + ', key length ' + keyInput.value.trim().length + ')');
       Homey.emit('connect', { ip: ipInput.value, apiKey: keyInput.value })
         .then(function () {
+          uiLog('connect succeeded');
           if (isRepair) {
             Homey.done();
           } else {
@@ -82,12 +123,23 @@
           }
         })
         .catch(function (err) {
-          Homey.alert(err && err.message ? err.message : String(err), 'error');
+          var message = err && err.message ? err.message : String(err);
+          uiLog('connect error shown: ' + message);
+          Homey.alert(message, 'error');
         })
         .finally(function () {
+          busy = false;
           connectButton.classList.remove('is-loading');
-          connectButton.disabled = false;
+          updateButton();
         });
+    }
+
+    ipInput.addEventListener('input', updateButton);
+    keyInput.addEventListener('input', updateButton);
+    keyInput.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') connect();
     });
+    connectButton.addEventListener('click', connect);
+    updateButton();
   })();
 </script>

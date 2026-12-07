@@ -239,9 +239,18 @@ class RensonFluxDriver extends Driver {
       return { name: pendingDevice.name };
     });
 
+    session.setHandler('uiLog', async (message) => {
+      this.log(`${tag} [Screen] ${String(message).slice(0, 300)}`);
+    });
+
     session.setHandler('list_devices', async () => {
-      this.log(`${tag} list_devices: returning ${pendingDevice ? `"${pendingDevice.name}" (${pendingDevice.data.id})` : 'nothing (connect step not completed)'}`);
-      return pendingDevice ? [pendingDevice] : [];
+      if (!pendingDevice) {
+        // Reached without a successful Connect (e.g. via Back/Next): explain instead of "no devices found".
+        this.log(`${tag} list_devices reached without a successful connect step, asking the user to connect first`);
+        throw new Error(this.homey.__('flux.pair.connect_first'));
+      }
+      this.log(`${tag} list_devices: returning "${pendingDevice.name}" (${pendingDevice.data.id})`);
+      return [pendingDevice];
     });
 
     session.setHandler('disconnect', async () => {
@@ -252,6 +261,10 @@ class RensonFluxDriver extends Driver {
   async onRepair(session, device) {
     const tag = `[Repair "${device.getName()}"]`;
     this.log(`${tag} Repair session started (current ip=${device.getSetting('ip')}, key=${maskKey(device.getSetting('api_key'))})`);
+
+    session.setHandler('uiLog', async (message) => {
+      this.log(`${tag} [Screen] ${String(message).slice(0, 300)}`);
+    });
 
     session.setHandler('getSettings', async () => ({
       ip: device.getSetting('ip'),

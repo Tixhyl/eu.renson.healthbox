@@ -26,7 +26,13 @@
       "invalid_ip": "Please enter a valid IPv4 address",
       "missing_key": "Please enter the API key",
       "invalid_key": "The unit rejected the API key",
-      "connection_error": "Could not connect to the Renson Flux"
+      "connection_error": "Could not connect to the Renson Flux",
+      "step_select": "Pick your Flux below (found automatically), or type its IP address.",
+      "step_key": "Enter the API key.",
+      "step_connect": "Press Connect. The unit is then added.",
+      "need_ip": "Select a unit or enter the IP address.",
+      "need_key": "Enter the API key to continue.",
+      "connect_first": "The Flux is not connected yet. Go back, enter the API key and press Connect."
     },
     "mode": {
       "automatic": "Automatic",

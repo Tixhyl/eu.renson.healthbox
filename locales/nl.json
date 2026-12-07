@@ -23,7 +23,13 @@
       "invalid_ip": "Geef een geldig IPv4-adres in",
       "missing_key": "Geef de API-sleutel in",
       "invalid_key": "Het toestel weigerde de API-sleutel",
-      "connection_error": "Kan geen verbinding maken met de Renson Flux"
+      "connection_error": "Kan geen verbinding maken met de Renson Flux",
+      "step_select": "Kies hieronder je Flux (automatisch gevonden), of vul het IP-adres in.",
+      "step_key": "Vul de API-sleutel in.",
+      "step_connect": "Druk op Verbinden. Het toestel wordt dan toegevoegd.",
+      "need_ip": "Kies een toestel of vul het IP-adres in.",
+      "need_key": "Vul de API-sleutel in om verder te gaan.",
+      "connect_first": "De Flux is nog niet verbonden. Ga terug, vul de API-sleutel in en druk op Verbinden."
     },
     "mode": {
       "automatic": "Automatisch",
