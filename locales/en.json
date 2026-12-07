@@ -9,7 +9,37 @@
       "connection_error": "Connection not possible"
     }
   },
-  "settings": {
-    "title": "Renson Settings"
+  "healthbox": {
+    "pair": {
+      "title": "Connect your Healthbox 3.0",
+      "intro": "Homey searches your network for Healthboxes. Pick yours, or type its IP address. After Connect you choose the rooms to add.",
+      "searching": "Searching for Healthboxes on your network...",
+      "found": "Found on your network:",
+      "none_found": "No Healthbox found automatically. Enter its IP address (see your router or the Renson app).",
+      "ip": "IP address",
+      "api_key": "API key (optional)",
+      "api_key_hint": "Unlocks the room sensors (temperature, humidity, CO2, VOC). Without a key the ventilation and boost still work. Leave empty to keep the key of a Healthbox that is already added.",
+      "connect": "Connect",
+      "need_ip": "Select a Healthbox or enter its IP address.",
+      "invalid_ip": "Please enter a valid IP address",
+      "connection_error": "No Healthbox answers at __ip__",
+      "not_a_healthbox": "The device at __ip__ does not answer like a Healthbox 3.0",
+      "no_id": "The Healthbox did not report its warranty number. Try again, or pick it from the discovered list.",
+      "invalid_key": "The Healthbox did not accept the API key",
+      "connect_first": "The Healthbox is not connected yet. Go back and press Connect."
+    },
+    "errors": {
+      "unreachable": "Cannot reach the Healthbox at __ip__",
+      "no_ip": "No IP address set for this Healthbox. Enter it in the device settings.",
+      "room_missing": "This room is no longer reported by the Healthbox",
+      "room_not_found": "The room in this flow card no longer exists in Homey",
+      "command_failed": "The Healthbox at __ip__ did not accept the command",
+      "invalid_ip": "Please enter a valid IP address",
+      "other_healthbox": "__ip__ belongs to another Healthbox",
+      "key_invalid": "The Healthbox does not accept the API key: the room sensors are not updated. Check the key in the device settings."
+    },
+    "settings": {
+      "saved_unreachable": "Saved, but no Healthbox answers at __ip__ right now."
+    }
   }
 }

@@ -8,5 +8,38 @@
       "connection_ok": "Verbinding gelukt",
       "connection_error": "Verbinding mislukt"
     }
+  },
+  "healthbox": {
+    "pair": {
+      "title": "Verbind je Healthbox 3.0",
+      "intro": "Homey zoekt Healthboxen op je netwerk. Kies de jouwe of typ het IP-adres. Na Verbinden kies je de kamers die je wil toevoegen.",
+      "searching": "Zoeken naar Healthboxen op je netwerk...",
+      "found": "Gevonden op je netwerk:",
+      "none_found": "Geen Healthbox automatisch gevonden. Vul het IP-adres in (zie je router of de Renson-app).",
+      "ip": "IP-adres",
+      "api_key": "API-sleutel (optioneel)",
+      "api_key_hint": "Geeft toegang tot de kamersensoren (temperatuur, vochtigheid, CO2, VOC). Zonder sleutel werken ventilatie en boost gewoon. Laat leeg om de sleutel van een reeds toegevoegde Healthbox te behouden.",
+      "connect": "Verbinden",
+      "need_ip": "Kies een Healthbox of vul het IP-adres in.",
+      "invalid_ip": "Vul een geldig IP-adres in",
+      "connection_error": "Geen Healthbox bereikbaar op __ip__",
+      "not_a_healthbox": "Het toestel op __ip__ antwoordt niet als een Healthbox 3.0",
+      "no_id": "De Healthbox gaf zijn garantienummer niet door. Probeer opnieuw, of kies hem uit de gevonden lijst.",
+      "invalid_key": "De Healthbox aanvaardt de API-sleutel niet",
+      "connect_first": "De Healthbox is nog niet verbonden. Ga terug en druk op Verbinden."
+    },
+    "errors": {
+      "unreachable": "Healthbox niet bereikbaar op __ip__",
+      "no_ip": "Geen IP-adres ingesteld voor deze Healthbox. Vul het in bij de toestelinstellingen.",
+      "room_missing": "Deze kamer wordt niet meer gemeld door de Healthbox",
+      "room_not_found": "De kamer in deze flowkaart bestaat niet meer in Homey",
+      "command_failed": "De Healthbox op __ip__ aanvaardde het commando niet",
+      "invalid_ip": "Vul een geldig IP-adres in",
+      "other_healthbox": "__ip__ hoort bij een andere Healthbox",
+      "key_invalid": "De Healthbox aanvaardt de API-sleutel niet: de kamersensoren worden niet bijgewerkt. Controleer de sleutel in de toestelinstellingen."
+    },
+    "settings": {
+      "saved_unreachable": "Opgeslagen, maar er antwoordt nu geen Healthbox op __ip__."
+    }
   }
 }

@@ -1,420 +1,253 @@
-"use strict";
+'use strict';
 
-const { Driver } = require("homey");
-const dgram = require("dgram");
-const axios = require("axios");
-const { HealthboxApi } = require("./api");
+const { Driver } = require('homey');
+const {
+  HealthboxApi, maskKey, warrantyNumberOf, deviceNameOf, roomsOf,
+} = require('./api');
+const { discoverHealthboxes } = require('./discovery');
+const { HealthboxConnection } = require('./connection');
 
-class MyDriver extends Driver {
-  /**
-   * onInit is called when the driver is initialized.
-   */
+const BOX_CAPABILITIES = [
+  'measure_rpm',
+  'measure_power',
+  'measure_flowrate',
+  'boost',
+  'level',
+  'timepicker',
+  'measure_airqualityindex',
+];
+const ROOM_CAPABILITIES = ['measure_flowrate', 'boost', 'timeleft', 'level', 'timepicker'];
+const SENSOR_CAPABILITIES = {
+  'indoor temperature': 'measure_temperature',
+  'indoor relative humidity': 'measure_humidity',
+  'indoor CO2': 'measure_co2',
+  'indoor air quality index': 'measure_airqualityindex',
+  'indoor volatile organic compounds': 'measure_voc',
+};
+
+function validHost(ip) {
+  return /^[a-zA-Z0-9.-]+(:\d{1,5})?$/.test(ip);
+}
+
+class HealthboxDriver extends Driver {
+
   async onInit() {
-    this.setFlows();
-    this.interval = 10000;
-    this.loopErrors = 0;
-    this.homey.settings.on("set", async (param) => {
-      this.log("Settings changed!");
-      this.initHB();
+    this.connections = this.connections || new Map();
+    this.log(`Healthbox driver started (app v${this.homey.manifest.version})`);
+    this.registerFlows();
+  }
+
+  // ---- connections (one per Healthbox) ----------------------------------------
+
+  connectionFor(id) {
+    this.connections = this.connections || new Map();
+    if (!this.connections.has(id)) this.connections.set(id, new HealthboxConnection(this, id));
+    return this.connections.get(id);
+  }
+
+  removeConnection(id) {
+    this.connections.delete(id);
+  }
+
+  /** One discovery at a time; pairing and IP recovery share a running one. */
+  discover() {
+    if (!this.discovering) {
+      this.discovering = discoverHealthboxes({ log: (...args) => this.log(...args) })
+        .finally(() => {
+          this.discovering = null;
+        });
+    }
+    return this.discovering;
+  }
+
+  // ---- pairing ----------------------------------------------------------------
+
+  async onPair(session) {
+    let discovered = [];
+    let pending = null;
+
+    session.setHandler('uiLog', async (message) => {
+      this.log('[Pair screen]', String(message).slice(0, 300));
     });
-    this.initHB();
-    this.updateLoop();
-  }
 
-  async initHB() {
-    this.log("Driver initialized, with ip", this.homey.settings.get("ip"));
-    this.hb_api = new HealthboxApi(this.homey.settings.get("ip"));
-  }
+    session.setHandler('discover', async () => {
+      discovered = await this.discover();
+      return discovered.map((healthbox) => ({
+        id: healthbox.id,
+        ip: healthbox.ip,
+        name: healthbox.name,
+        known: this.connections.has(healthbox.id),
+      }));
+    });
 
-  async updateLoop() {
-    if (!this.homey.settings.get("ip")) {
-      setTimeout(this.updateLoop.bind(this), this.interval);
-      return;
-    }
+    session.setHandler('connect', async (input) => {
+      const ip = String((input && input.ip) || '').trim();
+      const apiKey = String((input && input.apiKey) || '').trim();
+      this.log(`[Pair] Connect to ${ip || '<empty>'}, api key ${maskKey(apiKey)}`);
+      if (!validHost(ip)) throw new Error(this.homey.__('healthbox.pair.invalid_ip'));
 
-    try {
-      const keyset = await this.hb_api.verifyAccessKey(
-        this.homey.settings.get("api_key")
-      );
-      this.sensors_enabled = keyset.valid;
-      this.log("api_key status", keyset);
-
-      const req = await this.axiosFetch("/api/data/current");
-      if (!req) throw new Error("Request failed ");
-
-      let _aqi = 0;
-      if (
-        req.sensor !== undefined &&
-        req.sensor.length > 0 &&
-        req.sensor[0] !== undefined &&
-        req.sensor[0].parameter !== undefined &&
-        req.sensor[0].parameter.index !== undefined &&
-        req.sensor[0].parameter.index.value !== undefined
-      ) {
-        _aqi = req.sensor[0].parameter.index.value;
+      const api = new HealthboxApi(ip, { timeout: 8000, log: (...args) => this.log('[Pair]', ...args) });
+      let current;
+      try {
+        current = await api.getCurrent();
+      } catch (err) {
+        this.log(`[Pair] ${ip} does not answer: ${err.message}`);
+        throw new Error(this.homey.__('healthbox.pair.connection_error').replace('__ip__', ip));
+      }
+      if (!current || typeof current !== 'object' || !current.room) {
+        this.log(`[Pair] ${ip} answered, but not like a Healthbox: ${JSON.stringify(current).slice(0, 300)}`);
+        throw new Error(this.homey.__('healthbox.pair.not_a_healthbox').replace('__ip__', ip));
       }
 
-      const rooms = req.room;
-      await Promise.all(
-        this.getDevices().map(async (element) => {
-          if (element.getClass() === "fan") {
-            // Generic Box Ventilation statics
-            const req = await this.axiosFetch("/device/fan");
-            if (!req) throw new Error("Cannot get /device/fan");
-            if (req.rpm !== undefined && typeof req.rpm === "number") {
-              element.setCapabilityValue("measure_rpm", req.rpm);
-            }
-            if (req.flow !== undefined && typeof req.flow === "number") {
-              element.setCapabilityValue(
-                "measure_flowrate",
-                Math.round(req.flow * 1e1) / 1e1
-              );
-            }
-            if (req.power !== undefined && typeof req.power === "number") {
-              element.setCapabilityValue(
-                "measure_power",
-                Math.round(req.power * 1e1) / 1e1
-              );
-            }
-            if (element.hasCapability("measure_airqualityindex")) {
-              element.setCapabilityValue(
-                "measure_airqualityindex",
-                Math.round(_aqi)
-              );
-            }
-          } else {
-            // Room Ventilation statics
-            const roomInfo = await this.axiosFetch(
-              `/api/boost/${element.getStoreValue("id")}`
-            );
-            if (!roomInfo) throw new Error("No roominfo found");
-            const matchedRoom = rooms[element.getStoreValue("id")];
-            if (
-              matchedRoom.actuator[0].parameter.flow_rate.value !== undefined &&
-              typeof matchedRoom.actuator[0].parameter.flow_rate.value ===
-                "number"
-            ) {
-              element.setCapabilityValue(
-                "measure_flowrate",
-                Math.round(
-                  matchedRoom.actuator[0].parameter.flow_rate.value * 1e1
-                ) / 1e1
-              );
-            }
-            if (roomInfo.enable !== undefined) {
-              element.setCapabilityValue("boost", roomInfo.enable);
-            }
-            if (roomInfo.level !== undefined) {
-              element.setCapabilityValue("level", roomInfo.level / 100.0);
-            }
-            if (roomInfo.remaining !== undefined) {
-              element.setCapabilityValue(
-                "timeleft",
-                new Date(roomInfo.remaining * 1000).toISOString().substr(11, 8)
-              );
-            }
-
-            try {
-              if (this.sensors_enabled) {
-                for (let sensor of matchedRoom.sensor) {
-                  if (
-                    sensor.type === "indoor temperature" &&
-                    sensor.parameter.temperature.value
-                  ) {
-                    if (!element.hasCapability("measure_temperature")) {
-                      this.log("Adding capability Measure Temperature");
-                      await element.addCapability("measure_temperature");
-                    }
-                    await element.setCapabilityValue(
-                      "measure_temperature",
-                      parseFloat(sensor.parameter.temperature.value.toFixed(1))
-                    );
-                  }
-
-                  if (
-                    sensor.type === "indoor relative humidity" &&
-                    sensor.parameter.humidity.value
-                  ) {
-                    if (!element.hasCapability("measure_humidity")) {
-                      this.log("Adding capability Measure Humidity");
-                      await element.addCapability("measure_humidity");
-                    }
-                    await element.setCapabilityValue(
-                      "measure_humidity",
-                      Math.round(sensor.parameter.humidity.value)
-                    );
-                  }
-
-                  if (
-                    sensor.type === "indoor CO2" &&
-                    sensor.parameter.concentration.value
-                  ) {
-                    if (!element.hasCapability("measure_co2")) {
-                      this.log("Adding capability Measure CO2");
-                      await element.addCapability("measure_co2");
-                    }
-                    await element.setCapabilityValue(
-                      "measure_co2",
-                      Math.round(sensor.parameter.concentration.value)
-                    );
-                  }
-
-                  if (
-                    sensor.type === "indoor air quality index" &&
-                    sensor.parameter.index.value
-                  ) {
-                    if (!element.hasCapability("measure_airqualityindex")) {
-                      this.log("Adding capability Air Quality Index");
-                      await element.addCapability("measure_airqualityindex");
-                    }
-                    await element.setCapabilityValue(
-                      "measure_airqualityindex",
-                      Math.round(sensor.parameter.index.value)
-                    );
-                  }
-
-                  if (
-                    sensor.type === "indoor volatile organic compounds" &&
-                    sensor.parameter.concentration
-                  ) {
-                    if (!element.hasCapability("measure_voc")) {
-                      this.log("Adding capability VOC");
-                      await element.addCapability("measure_voc");
-                    }
-                    await element.setCapabilityValue(
-                      "measure_voc",
-                      parseFloat(
-                        sensor.parameter.concentration.value.toFixed(1)
-                      )
-                    );
-                  }
-                }
-              }
-            } catch (error) {
-              this.log(
-                "Could not get sensor data for",
-                element.getName(),
-                error
-              );
-            }
-          }
-          if (!element.getAvailable()) await element.setAvailable();
-        })
-      );
-      this.loopErrors = 0;
-    } catch (err) {
-      if (this.loopErrors < 3) {
-        this.loopErrors++;
-      } else if (this.loopErrors === 3) {
-        // 5 errors in a row -> disable devices
-        this.log("Disableing all devices");
-        await Promise.all(
-          this.getDevices().map(async (element) =>
-            element.setUnavailable("Cannot reach this device")
-          )
-        );
+      // The warranty number is the id every Healthbox device has been paired with.
+      const fromDiscovery = discovered.find((healthbox) => healthbox.ip === ip);
+      const id = (fromDiscovery && fromDiscovery.id) || warrantyNumberOf(current);
+      if (!id) {
+        this.log('[Pair] No warranty number from discovery or /data/current');
+        throw new Error(this.homey.__('healthbox.pair.no_id'));
       }
-      this.log("Error", this.loopErrors, "in updateLoop!");
-      this.error("Main updateLoop error", err);
-    } finally {
-      setTimeout(this.updateLoop.bind(this), this.interval);
-    }
+
+      const existing = this.connections.get(id);
+      const key = apiKey || (existing && existing.apiKey) || '';
+      if (!apiKey && key) this.log('[Pair] No key entered, using the key of the devices already paired');
+      if (key) {
+        let state;
+        try {
+          state = await api.ensureKey(key, { force: Boolean(apiKey) });
+        } catch (err) {
+          this.log(`[Pair] Could not check the API key: ${err.message}`);
+        }
+        if (state === 'invalid') throw new Error(this.homey.__('healthbox.pair.invalid_key'));
+      }
+
+      if (existing) {
+        // Pairing again fixes the IP and key of the devices that are already there.
+        await existing.update({ ip, api_key: key }, 'pairing');
+      }
+
+      pending = {
+        id, ip, apiKey: key, current, firmware: fromDiscovery && fromDiscovery.firmware, existing,
+      };
+      const rooms = roomsOf(current);
+      this.log(`[Pair] Connected to Healthbox ${id} at ${ip}: ${rooms.length} room(s), key ${key ? 'set' : 'not set'}`);
+      return { id, rooms: rooms.length };
+    });
+
+    session.setHandler('list_devices', async () => {
+      if (!pending) throw new Error(this.homey.__('healthbox.pair.connect_first'));
+      return this.buildDevices(pending);
+    });
   }
 
-  async getHealthboxes(session) {
-    this.log("Getting healthboxes");
-    const client = dgram.createSocket("udp4");
-    const message = Buffer.from("RENSON_DEVICE/JSON?");
+  async buildDevices({
+    id, ip, apiKey, current, firmware, existing,
+  }) {
+    const settings = {
+      ip,
+      api_key: apiKey,
+      auto_ip: existing ? existing.autoIp : true,
+      poll_interval: existing ? existing.pollInterval : 10,
+      healthbox_id: id,
+      firmware: firmware || '',
+    };
+    const api = new HealthboxApi(ip, { timeout: 8000 });
     const devices = [];
 
-    client.on("message", (msg) => {
-      const jsonData = JSON.parse(msg.toString());
-      this.log("Broadcast reply message received!");
-      if (jsonData.Device !== "HEALTHBOX3") return; // Check if device is actually a HEALTHBOX3
-      const device = {
-        name: `${
-          jsonData.Description === "" ? "Healthbox" : jsonData.Description
-        } (${jsonData.IP})`,
-        data: {
-          id: jsonData.warranty_number,
-        },
-        settings: {
-          ip: jsonData.IP,
-        },
-      };
-      devices.push(device);
-      session.emit("list_devices", device);
+    await Promise.all(roomsOf(current).map(async (room) => {
+      // Rooms without a boost endpoint cannot be controlled (v1.5.x skipped them too).
+      try {
+        await api.getBoost(room.id);
+      } catch (err) {
+        this.log(`[Pair] Room ${room.id} "${room.name}" skipped, no boost endpoint: ${err.message}`);
+        return;
+      }
+      const sensors = Array.isArray(room.data.sensor) ? room.data.sensor : [];
+      const capabilities = ROOM_CAPABILITIES.slice();
+      sensors.forEach((sensor) => {
+        const capability = sensor && SENSOR_CAPABILITIES[sensor.type];
+        if (capability && !capabilities.includes(capability)) capabilities.push(capability);
+      });
+      devices.push({
+        name: room.name || `Room ${room.id}`,
+        class: 'other',
+        data: { id: `${id}#${room.id}` },
+        store: { address: ip, id: room.id, settings_version: 1 },
+        settings,
+        capabilities,
+        icon: '/room.svg',
+      });
+    }));
+    devices.sort((a, b) => a.data.id.localeCompare(b.data.id, undefined, { numeric: true }));
+
+    devices.push({
+      name: deviceNameOf(current) || 'Healthbox 3.0',
+      class: 'fan',
+      data: { id: `${id}#box` },
+      store: { address: ip, id: -1, settings_version: 1 },
+      settings,
+      capabilities: BOX_CAPABILITIES,
     });
 
-    client.on("listening", () => client.setBroadcast(true));
-    client.bind();
-
-    client.send(message, 0, message.length, 49152, "255.255.255.255", (err) => {
-      if (err) this.error("Error!", err);
-      else this.log("Message sent!");
-    });
-    await new Promise((r) => setTimeout(r, 10000));
-    this.log("Getting Healthboxes done!");
+    this.log(`[Pair] Offering ${devices.length} device(s): ${devices.map((d) => `${d.data.id} "${d.name}"`).join(', ')}`);
     return devices;
   }
 
-  async getRooms(session) {
-    const roomDevices = [];
-    const res = await this.axiosFetch("/api/data/current");
-    this.log("res", res);
-    if (!res) return [];
+  // ---- flows ------------------------------------------------------------------
 
-    await Promise.all(
-      Object.entries(res.room).map(async ([roomNumber, roomData]) => {
-        this.log(`Room found with id ${roomNumber} and name ${roomData.name}`);
-        const room = await this.axiosFetch(`/api/boost/${roomNumber}`);
-        if (!room) return;
-        const dev = {
-          name: roomData.name,
-          class: "other",
-          data: { id: `${this.selectedDevice.data.id}#${roomNumber}` },
-          store: {
-            address: this.selectedDevice.settings.ip,
-            id: roomNumber,
-          },
-          icon: "/room.svg",
-        };
-        session.emit("list_devices", dev);
-        roomDevices.push(dev);
-      })
-    );
+  /** Rooms of the Healthbox the flow card belongs to, in the shape v1.5.x stored in flows. */
+  roomChoices(box, query) {
+    const rooms = this.getDevices().filter((device) => !device.isBox()
+      && (!box || device.healthboxId === box.healthboxId));
+    const results = [{ name: this.homey.__('rooms'), allrooms: true }]
+      .concat(rooms.map((device) => ({ name: device.getName(), allrooms: false, data: device.getData() })));
+    const text = String(query || '').toLowerCase();
+    return results.filter((result) => result.name.toLowerCase().includes(text));
+  }
 
+  /** The device an autocomplete choice points at, or the ventilation unit for "All rooms". */
+  deviceForChoice(args) {
+    if (!args.rooms || args.rooms.allrooms) return args.device;
     try {
-      // Ventilation Device
-      const dev = {
-        name: res.global.parameter["device name"].value,
-        class: "fan",
-        data: { id: `${this.selectedDevice.data.id}#box` },
-        store: {
-          address: this.selectedDevice.settings.ip,
-          id: -1,
-        },
-        capabilities: [
-          "measure_rpm",
-          "measure_power",
-          "measure_flowrate",
-          "boost",
-          "level",
-          "timepicker",
-          "measure_airqualityindex",
-        ],
-      };
-      session.emit("list_devices", dev);
-      roomDevices.push(dev);
-    } catch (error) {
-      this.error("Could not add generic Box device");
-    }
-
-    this.log("Found", roomDevices.length, "devices!");
-    this.selectedDevice = null;
-    return roomDevices;
-  }
-
-  async onPair(session) {
-    this.selectedDevice = null;
-
-    session.setHandler("list_devices", async () => {
-      if (!this.selectedDevice) {
-        return this.getHealthboxes(session);
-      }
-      return this.getRooms(session);
-    });
-
-    session.setHandler("list_healthboxes_selection", async (data) => {
-      this.selectedDevice = data[0];
-      this.homey.settings.set("ip", this.selectedDevice.settings.ip);
-    });
-  }
-
-  async setFlows() {
-    const setFlowrateAction = this.homey.flow.getActionCard("set-flowrate");
-    setFlowrateAction.registerArgumentAutocompleteListener(
-      "rooms",
-      async (query, args) => {
-        const results = [];
-        results.push({ name: this.homey.__("rooms"), allrooms: true });
-        this.getDevices().map(async (device) => {
-          this.log("Getting devices,");
-          results.push({
-            name: device.getName(),
-            allrooms: false,
-            data: device.getData(),
-          });
-        });
-        return results.filter((result) => {
-          return result.name.toLowerCase().includes(query.toLowerCase());
-        });
-      }
-    );
-
-    const flowActionFlowrate = this.homey.flow.getActionCard("set-flowrate");
-    flowActionFlowrate.registerRunListener(async (args, state) => {
-      const level = args.flowrate / 100.0;
-      const seconds = args.activationtime;
-      if (args.rooms.allrooms) {
-        await Promise.all(
-          this.getDevices().map(async (device) => {
-            if (device.getClass() !== "fan")
-              device.setOptions({ boost: true, level, seconds });
-          })
-        );
-      } else {
-        await this.getDevice(args.rooms.data).setOptions({
-          boost: true,
-          level,
-          seconds,
-        });
-      }
-    });
-
-    const stopBoostCard = this.homey.flow.getActionCard("stop-boost");
-    stopBoostCard.registerArgumentAutocompleteListener(
-      "rooms",
-      async (query, args) => {
-        const results = [];
-        results.push({ name: this.homey.__("rooms"), allrooms: true });
-        this.getDevices().map(async (device) => {
-          results.push({
-            name: device.getName(),
-            allrooms: false,
-            data: device.getData(),
-          });
-        });
-        return results.filter((result) => {
-          return result.name.toLowerCase().includes(query.toLowerCase());
-        });
-      }
-    );
-    const stopBoostCardFlow = this.homey.flow.getActionCard("stop-boost");
-    stopBoostCardFlow.registerRunListener(async (args, state) => {
-      if (args.rooms.allrooms) {
-        await Promise.all(
-          this.getDevices().map(async (device) => {
-            if (device.getClass() !== "fan")
-              device.setOptions({ boost: false });
-          })
-        );
-      } else {
-        await this.getDevice(args.rooms.data).setOptions({ boost: false });
-      }
-    });
-  }
-
-  async axiosFetch(endpoint, _timeout = 10000) {
-    const url = `http://${this.homey.settings.get("ip")}/v2${endpoint}`;
-    try {
-      const resp = await axios.get(url, { timeout: _timeout });
-      return resp.data;
-    } catch (error) {
-      this.log(`Fetch error at url ${url}`);
-      return false;
+      return this.getDevice(args.rooms.data);
+    } catch (err) {
+      throw new Error(this.homey.__('healthbox.errors.room_not_found'));
     }
   }
+
+  registerFlows() {
+    const flowListener = (card, fn) => async (args, state) => {
+      const name = args.device ? args.device.getName() : '?';
+      this.log(`[Flow] ${card} on "${name}"`);
+      try {
+        return await fn(args, state);
+      } catch (err) {
+        this.error(`[Flow] ${card} on "${name}" failed:`, err.message);
+        throw err;
+      }
+    };
+
+    const setFlowrate = this.homey.flow.getActionCard('set-flowrate');
+    setFlowrate.registerArgumentAutocompleteListener('rooms', async (query, args) => this.roomChoices(args.device, query));
+    setFlowrate.registerRunListener(flowListener('set-flowrate', async (args) => {
+      const values = { boost: true, level: args.flowrate / 100.0, seconds: args.activationtime };
+      await this.deviceForChoice(args).boost(values, 'flow set-flowrate');
+    }));
+
+    const stopBoost = this.homey.flow.getActionCard('stop-boost');
+    stopBoost.registerArgumentAutocompleteListener('rooms', async (query, args) => this.roomChoices(args.device, query));
+    stopBoost.registerRunListener(flowListener('stop-boost', async (args) => {
+      await this.deviceForChoice(args).boost({ boost: false }, 'flow stop-boost');
+    }));
+
+    this.homey.flow.getActionCard('room_boost_start').registerRunListener(flowListener('room_boost_start', async (args) => {
+      await args.device.boost({ boost: true, level: args.level / 100.0, seconds: args.minutes * 60 }, 'flow room_boost_start');
+    }));
+    this.homey.flow.getActionCard('room_boost_stop').registerRunListener(flowListener('room_boost_stop', async (args) => {
+      await args.device.boost({ boost: false }, 'flow room_boost_stop');
+    }));
+    this.homey.flow.getConditionCard('room_boost_active').registerRunListener(async (args) => args.device.getCapabilityValue('boost') === true);
+  }
+
 }
 
-module.exports = MyDriver;
+module.exports = HealthboxDriver;

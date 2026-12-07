@@ -1,0 +1,122 @@
+<style>
+  .hb-wrapper { display: flex; flex-direction: column; gap: 12px; }
+  .hb-discovered { display: flex; flex-direction: column; gap: 6px; }
+  .hb-discovered button { text-align: left; }
+  .hb-discovered button.is-selected { outline: 2px solid var(--homey-color-blue-500, #00275b); }
+  .hb-status { font-size: 0.9em; opacity: 0.8; }
+  .hb-hint { font-size: 0.85em; opacity: 0.7; }
+</style>
+
+<div class="hb-wrapper">
+  <p class="hb-hint" data-i18n="healthbox.pair.intro"></p>
+
+  <div>
+    <div class="hb-status" id="discover-status" data-i18n="healthbox.pair.searching"></div>
+    <div class="hb-discovered" id="discovered"></div>
+  </div>
+
+  <fieldset class="homey-form-fieldset">
+    <div class="homey-form-group">
+      <label class="homey-form-label" for="ip" data-i18n="healthbox.pair.ip"></label>
+      <input class="homey-form-input" id="ip" type="text" placeholder="192.168.1.20" autocomplete="off" />
+    </div>
+    <div class="homey-form-group">
+      <label class="homey-form-label" for="apiKey" data-i18n="healthbox.pair.api_key"></label>
+      <input class="homey-form-input" id="apiKey" type="password" autocomplete="off" />
+      <p class="hb-hint" data-i18n="healthbox.pair.api_key_hint"></p>
+    </div>
+  </fieldset>
+
+  <button class="homey-button-primary-full" id="connect" data-i18n="healthbox.pair.connect"></button>
+  <p class="hb-hint" id="connect-hint"></p>
+</div>
+
+<script type="application/javascript">
+  (function () {
+    var ipInput = document.getElementById('ip');
+    var keyInput = document.getElementById('apiKey');
+    var connectButton = document.getElementById('connect');
+    var connectHint = document.getElementById('connect-hint');
+    var status = document.getElementById('discover-status');
+    var list = document.getElementById('discovered');
+    var busy = false;
+
+    // Screen actions go to the app log, so a diagnostics report shows what the user did.
+    function uiLog(message) {
+      Homey.emit('uiLog', message).catch(function () { /* logging is best effort */ });
+    }
+
+    function updateButton() {
+      var hasIp = ipInput.value.trim().length > 0;
+      connectButton.disabled = busy || !hasIp;
+      connectHint.textContent = hasIp ? '' : Homey.__('healthbox.pair.need_ip');
+    }
+
+    function select(device, button) {
+      ipInput.value = device.ip;
+      Array.prototype.forEach.call(list.children, function (b) { b.classList.remove('is-selected'); });
+      button.classList.add('is-selected');
+      updateButton();
+    }
+
+    Homey.setTitle(Homey.__('healthbox.pair.title'));
+    uiLog('connect screen opened');
+
+    Homey.emit('discover').then(function (devices) {
+      list.innerHTML = '';
+      if (!devices || devices.length === 0) {
+        status.textContent = Homey.__('healthbox.pair.none_found');
+        uiLog('discovery shown: nothing found');
+        return;
+      }
+      status.textContent = Homey.__('healthbox.pair.found');
+      uiLog('discovery shown: ' + devices.length + ' Healthbox(es)');
+      devices.forEach(function (device) {
+        var button = document.createElement('button');
+        button.className = 'homey-button-secondary-full';
+        button.textContent = device.name + ' (' + device.ip + ')';
+        button.addEventListener('click', function () {
+          select(device, button);
+          uiLog('Healthbox selected: ' + device.ip);
+        });
+        list.appendChild(button);
+      });
+      if (devices.length === 1 && !ipInput.value) select(devices[0], list.children[0]);
+    }).catch(function (err) {
+      status.textContent = Homey.__('healthbox.pair.none_found');
+      uiLog('discovery failed in screen: ' + (err && err.message ? err.message : String(err)));
+    });
+
+    function connect() {
+      if (connectButton.disabled) return;
+      busy = true;
+      updateButton();
+      connectButton.classList.add('is-loading');
+      uiLog('connect pressed (ip ' + ipInput.value.trim() + ', key length ' + keyInput.value.trim().length + ')');
+      Homey.emit('connect', { ip: ipInput.value, apiKey: keyInput.value })
+        .then(function () {
+          uiLog('connect succeeded');
+          Homey.showView('list_devices');
+        })
+        .catch(function (err) {
+          var message = err && err.message ? err.message : String(err);
+          uiLog('connect error shown: ' + message);
+          Homey.alert(message, 'error');
+        })
+        .finally(function () {
+          busy = false;
+          connectButton.classList.remove('is-loading');
+          updateButton();
+        });
+    }
+
+    ipInput.addEventListener('input', updateButton);
+    [ipInput, keyInput].forEach(function (input) {
+      input.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') connect();
+      });
+    });
+    connectButton.addEventListener('click', connect);
+    updateButton();
+  })();
+</script>
