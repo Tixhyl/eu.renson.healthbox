@@ -1,14 +1,16 @@
 'use strict';
 
 const {
-  HealthboxApi, maskKey, warrantyNumberOf, roomsOf,
+  HealthboxApi, maskKey, warrantyNumberOf, roomsOf, roomFingerprint,
 } = require('./api');
+const { scanSubnet } = require('./discovery');
 
 // Settings every device of one Healthbox shares (Homey has one settings schema per driver).
 const SHARED_SETTINGS = ['ip', 'api_key', 'auto_ip', 'poll_interval'];
 const DEFAULT_POLL_SECONDS = 10; // same as v1.5.x
 const FAILURES_BEFORE_UNAVAILABLE = 3; // same as v1.5.x
-const REDISCOVERY_THROTTLE_MS = 10 * 60 * 1000;
+// Searches after a failure: 2 min, 5 min, then every 10 min (a rebooting Healthbox needs a few minutes).
+const REDISCOVERY_BACKOFF_MS = [2 * 60 * 1000, 5 * 60 * 1000, 10 * 60 * 1000];
 const KEY_RECHECK_MS = 30 * 60 * 1000;
 const STATS_INTERVAL_MS = 60 * 60 * 1000;
 
@@ -37,8 +39,12 @@ class HealthboxConnection {
     this.keyState = 'unknown';
     this.keyCheckedAt = 0;
     this.lastRediscovery = 0;
+    this.rediscoveryAttempts = 0;
     this.lastCurrent = null;
     this.lastRoomSummary = '';
+    this.fingerprint = '';
+    this.lastSuccessAt = null;
+    this.lastError = null;
     this.polling = false;
     this.stopped = false;
     this.stats = { polls: 0, failures: 0, commands: 0 };
@@ -105,6 +111,8 @@ class HealthboxConnection {
       return;
     }
     this.adopt(source.getSettings(), `"${source.getName()}"`);
+    const known = devices.map((device) => device.getStoreValue('fingerprint')).find(Boolean);
+    if (known && !this.fingerprint) this.fingerprint = known;
     await this.syncSettings();
     this.log(`Started for ${devices.length} device(s): ${devices.map((d) => `"${d.getName()}" (${d.isBox() ? 'unit' : `room ${d.roomId}`})`).join(', ')}`);
     this.restartPolling(0);
@@ -265,7 +273,15 @@ class HealthboxConnection {
         throw err;
       }
       this.lastCurrent = current;
+      this.lastSuccessAt = new Date();
+      this.lastError = null;
+      if (!this.identityLogged) {
+        this.identityLogged = true;
+        this.log(`Healthbox reports type ${current.device_type || (current.global && current.global.device_type) || '?'}, `
+          + `warranty number in its data: ${reportedId ? 'yes' : 'no (recognised by its room names when searching)'}`);
+      }
       this.logRoomsIfChanged(current);
+      await this.rememberFingerprint(current);
 
       const rooms = this.roomDevices;
       const box = this.boxDevice;
@@ -278,6 +294,7 @@ class HealthboxConnection {
 
       if (this.failures > 0) this.log(`Healthbox answers again at ${this.ip} after ${this.failures} failed poll(s)`);
       this.failures = 0;
+      this.rediscoveryAttempts = 0;
 
       await Promise.all(rooms.map((device, index) => device
         .updateRoom(current.room ? current.room[device.roomId] : undefined, boosts[index])
@@ -292,6 +309,22 @@ class HealthboxConnection {
     } finally {
       this.polling = false;
     }
+  }
+
+  /** Saved on the devices, so the Healthbox can be recognised by a subnet scan even after a restart. */
+  async rememberFingerprint(current) {
+    const fingerprint = roomFingerprint(current);
+    if (!fingerprint || fingerprint === this.fingerprint) return;
+    this.fingerprint = fingerprint;
+    await Promise.all([...this.devices].map((device) => device.setStoreValue('fingerprint', fingerprint).catch(() => {})));
+  }
+
+  /** Is this /data/current answer from this Healthbox? */
+  isThisHealthbox(current) {
+    if (!current || typeof current !== 'object' || !current.room) return false;
+    const id = warrantyNumberOf(current);
+    if (id) return id === this.id;
+    return Boolean(this.fingerprint) && roomFingerprint(current) === this.fingerprint;
   }
 
   partialFailure(what, err) {
@@ -314,6 +347,7 @@ class HealthboxConnection {
   async handleFailure(err) {
     this.failures++;
     this.stats.failures++;
+    this.lastError = err.message;
     const loud = this.failures === 1 || this.failures === FAILURES_BEFORE_UNAVAILABLE || this.failures % 30 === 0;
     if (loud) this.log(`Poll ${this.failures} in a row failed: ${err.message}`);
     if (this.failures === FAILURES_BEFORE_UNAVAILABLE) {
@@ -334,15 +368,25 @@ class HealthboxConnection {
       return;
     }
     this.autoIpOffLogged = false;
-    if (this.rediscovering || Date.now() - this.lastRediscovery < REDISCOVERY_THROTTLE_MS) return;
+    const wait = this.rediscoveryAttempts === 0 ? 0
+      : REDISCOVERY_BACKOFF_MS[Math.min(this.rediscoveryAttempts, REDISCOVERY_BACKOFF_MS.length) - 1];
+    if (this.rediscovering || Date.now() - this.lastRediscovery < wait) return;
     this.rediscovering = true;
     this.lastRediscovery = Date.now();
+    this.rediscoveryAttempts++;
     try {
       this.log(`Searching the network for this Healthbox (${reason})`);
       const found = await this.driver.discover();
-      const me = found.find((healthbox) => healthbox.id === this.id);
+      let me = found.find((healthbox) => healthbox.id === this.id);
+      if (!me && this.ip) {
+        // No broadcast answer (filtered, or the app runs in Docker): ask the addresses around the old IP.
+        this.log(`Broadcast found it not (${found.length} other Healthbox(es) answered), scanning the network around ${this.ip}`);
+        const hit = await scanSubnet({ around: this.ip, match: (current) => this.isThisHealthbox(current), log: (...args) => this.log(...args) });
+        if (hit) me = { id: this.id, ip: hit.ip };
+      }
       if (!me) {
-        this.log(`Not found by discovery (${found.length} other Healthbox(es) answered); next search in ${REDISCOVERY_THROTTLE_MS / 60000} min`);
+        const next = REDISCOVERY_BACKOFF_MS[Math.min(this.rediscoveryAttempts, REDISCOVERY_BACKOFF_MS.length) - 1];
+        this.log(`Not found; next search in ${next / 60000} min`);
       } else if (me.ip === this.ip) {
         this.log(`Discovery finds it at the same IP ${this.ip}, so the IP did not change`);
         await this.setInfo(me);
@@ -427,4 +471,4 @@ class HealthboxConnection {
 
 }
 
-module.exports = { HealthboxConnection, SHARED_SETTINGS };
+module.exports = { HealthboxConnection, SHARED_SETTINGS, REDISCOVERY_BACKOFF_MS };

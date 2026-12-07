@@ -4,7 +4,7 @@ const { Driver } = require('homey');
 const {
   HealthboxApi, maskKey, warrantyNumberOf, deviceNameOf, roomsOf,
 } = require('./api');
-const { discoverHealthboxes } = require('./discovery');
+const { discoverHealthboxes, scanSubnet } = require('./discovery');
 const { HealthboxConnection } = require('./connection');
 
 const BOX_CAPABILITIES = [
@@ -136,6 +136,150 @@ class HealthboxDriver extends Driver {
     session.setHandler('list_devices', async () => {
       if (!pending) throw new Error(this.homey.__('healthbox.pair.connect_first'));
       return this.buildDevices(pending);
+    });
+  }
+
+  // ---- repair: check (and fix) the IP address and API key ----------------------
+
+  async onRepair(session, device) {
+    const connection = device.connection || this.connectionFor(device.healthboxId);
+    const tag = `[Repair "${device.getName()}"]`;
+
+    session.setHandler('uiLog', async (message) => {
+      this.log(tag, '[Screen]', String(message).slice(0, 300));
+    });
+
+    session.setHandler('status', async () => ({
+      ip: connection.ip,
+      apiKey: connection.apiKey,
+      healthboxId: connection.id,
+      connected: connection.failures === 0 && Boolean(connection.lastSuccessAt),
+      lastSuccessAt: connection.lastSuccessAt ? connection.lastSuccessAt.toISOString() : null,
+      failures: connection.failures,
+      lastError: connection.lastError,
+      keyState: connection.keyState,
+    }));
+
+    session.setHandler('test', async (input) => {
+      this.log(tag, `Test ${String((input && input.ip) || '').trim()}, api key ${maskKey(String((input && input.apiKey) || '').trim())}`);
+      return this.checkConnection(connection, input, tag);
+    });
+
+    session.setHandler('save', async (input) => {
+      const result = await this.checkConnection(connection, input, tag);
+      if (!result.canSave) {
+        this.log(tag, 'Not saved, the test failed');
+        throw new Error(this.homey.__('healthbox.repair.not_saved'));
+      }
+      await connection.update({ ip: result.ip, api_key: result.apiKey }, 'repair');
+      this.log(tag, `Saved ip ${result.ip}, api key ${maskKey(result.apiKey)} for all devices of this Healthbox`);
+      return result;
+    });
+  }
+
+  /**
+   * Tests an IP address and API key for this Healthbox, step by step, for the repair screen.
+   * Searches the network when the address does not answer. Resolves with
+   * { ip, apiKey, canSave, steps: [{ state: 'ok' | 'warn' | 'fail', text }] }.
+   */
+  async checkConnection(connection, input, tag) {
+    const __ = (key, tokens = {}) => Object.keys(tokens)
+      .reduce((text, token) => text.split(`__${token}__`).join(tokens[token]), this.homey.__(`healthbox.repair.${key}`));
+    const steps = [];
+    const step = (state, key, tokens) => {
+      const text = __(key, tokens);
+      steps.push({ state, text });
+      this.log(tag, `[${state}] ${text}`);
+    };
+    let ip = String((input && input.ip) || '').trim();
+    const apiKey = String((input && input.apiKey) || '').trim();
+    const result = {
+      ip, apiKey, canSave: false, steps,
+    };
+
+    if (!validHost(ip)) {
+      step('fail', 'invalid_ip');
+      return result;
+    }
+
+    // 1. Does the address answer like a Healthbox?
+    let current;
+    const started = Date.now();
+    try {
+      current = await new HealthboxApi(ip, { timeout: 8000 }).getCurrent();
+      step('ok', 'reach_ok', { ip, ms: Date.now() - started });
+    } catch (err) {
+      step('fail', 'reach_fail', { ip, reason: err.message.replace(/^.*?failed after \d+ms: /, '') });
+      const found = await this.findHealthbox(connection, ip);
+      if (!found) {
+        step('fail', 'search_fail');
+        return result;
+      }
+      ip = found.ip;
+      current = found.current;
+      result.ip = ip;
+      step('warn', 'search_found', { ip });
+    }
+
+    // 2. Is it this Healthbox?
+    const reportedId = warrantyNumberOf(current);
+    if (reportedId && reportedId !== connection.id) {
+      step('fail', 'other_healthbox', { ip, id: reportedId });
+      return result;
+    }
+    if (reportedId) step('ok', 'same_id', { id: reportedId });
+    else if (connection.isThisHealthbox(current)) step('ok', 'same_rooms');
+    else step('warn', 'identity_unknown');
+
+    // 3. The API key. Testing a key means sending it to the Healthbox.
+    const api = new HealthboxApi(ip, { log: (...args) => this.log(tag, ...args) });
+    let keyState = 'none';
+    if (!apiKey) {
+      step('warn', 'key_none');
+    } else {
+      const isNew = apiKey !== connection.apiKey;
+      try {
+        keyState = await api.ensureKey(apiKey, { force: isNew });
+      } catch (err) {
+        keyState = 'error';
+      }
+      if (keyState === 'valid') step('ok', 'key_ok');
+      else if (keyState === 'invalid') step('fail', 'key_fail');
+      else step('warn', 'key_error');
+      if (keyState === 'invalid' && isNew && connection.apiKey) {
+        // Put the key that was in use back, so a typo does not switch off the room sensors.
+        this.log(tag, 'Restoring the previous API key on the Healthbox');
+        await api.ensureKey(connection.apiKey, { force: true }).catch(() => {});
+      }
+    }
+
+    // 4. What the Healthbox reports.
+    const rooms = roomsOf(current);
+    const withSensors = rooms.filter((room) => Array.isArray(room.data.sensor) && room.data.sensor.length > 0).length;
+    step(keyState === 'valid' && rooms.length && !withSensors ? 'warn' : 'ok', 'rooms', { rooms: rooms.length, sensors: withSensors });
+    try {
+      const fan = await api.getFan();
+      step('ok', 'fan_ok', { rpm: fan && fan.rpm !== undefined ? fan.rpm : '?' });
+    } catch (err) {
+      step('warn', 'fan_fail');
+    }
+
+    result.canSave = keyState !== 'invalid';
+    return result;
+  }
+
+  /** Broadcast first, then a scan of the network around the old address. */
+  async findHealthbox(connection, aroundIp) {
+    const found = await this.discover();
+    const me = found.find((healthbox) => healthbox.id === connection.id);
+    if (me) {
+      const current = await new HealthboxApi(me.ip, { timeout: 8000 }).getCurrent().catch(() => null);
+      if (current) return { ip: me.ip, current };
+    }
+    return scanSubnet({
+      around: aroundIp || connection.ip,
+      match: (current) => connection.isThisHealthbox(current),
+      log: (...args) => this.log(`[Healthbox ${connection.id}]`, ...args),
     });
   }
 

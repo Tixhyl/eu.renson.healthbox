@@ -40,6 +40,34 @@
     },
     "settings": {
       "saved_unreachable": "Opgeslagen, maar er antwoordt nu geen Healthbox op __ip__."
+    },
+    "repair": {
+      "title": "Verbinding controleren",
+      "intro": "Test het IP-adres en de API-sleutel van deze Healthbox. Als de Healthbox niet antwoordt, zoekt Homey hem op het netwerk. Opslaan zet het adres en de sleutel op de Healthbox en al zijn kamers.",
+      "key_hint": "Een nieuwe sleutel testen stuurt hem naar de Healthbox. Wordt hij geweigerd, dan wordt de vorige sleutel teruggezet.",
+      "test": "Testen",
+      "save": "Testen en opslaan",
+      "testing": "Bezig met testen... dit kan tot een minuut duren als Homey het netwerk moet doorzoeken.",
+      "saved": "Opgeslagen voor de Healthbox en al zijn kamers.",
+      "not_saved": "Niet opgeslagen: los eerst de problemen met een kruisje op.",
+      "status_ok": "Verbonden met __ip__ (laatste update __time__).",
+      "status_fail": "Niet verbonden met __ip__: __error__",
+      "invalid_ip": "Dit is geen geldig IP-adres.",
+      "reach_ok": "De Healthbox antwoordt op __ip__ (__ms__ ms).",
+      "reach_fail": "Geen antwoord op __ip__ (__reason__).",
+      "search_fail": "De Healthbox werd ook niet op het netwerk gevonden. Controleer of hij aan staat en verbonden is, en zoek zijn adres op in je router.",
+      "search_found": "Deze Healthbox werd gevonden op __ip__. Druk op \"Testen en opslaan\" om dat adres te gebruiken.",
+      "other_healthbox": "__ip__ is een andere Healthbox (garantienummer __id__).",
+      "same_id": "Het is deze Healthbox (garantienummer __id__).",
+      "same_rooms": "Het is deze Healthbox (dezelfde kamers).",
+      "identity_unknown": "Niet zeker dat het dezelfde Healthbox is (hij geeft zijn garantienummer niet door).",
+      "key_none": "Geen API-sleutel: ventilatie en boost werken, de kamersensoren (temperatuur, vochtigheid, CO2, VOC) niet.",
+      "key_ok": "De Healthbox aanvaardt de API-sleutel.",
+      "key_fail": "De Healthbox aanvaardt deze API-sleutel niet.",
+      "key_error": "De API-sleutel kon nu niet gecontroleerd worden.",
+      "rooms": "__rooms__ kamers, __sensors__ met sensorwaarden.",
+      "fan_ok": "Ventilatie-unit antwoordt (__rpm__ rpm).",
+      "fan_fail": "De waarden van de ventilatie-unit konden niet gelezen worden."
     }
   }
 }

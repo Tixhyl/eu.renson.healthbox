@@ -1,6 +1,7 @@
 'use strict';
 
 const dgram = require('dgram');
+const { HealthboxApi } = require('./api');
 
 const DISCOVERY_PORT = 49152;
 const DISCOVERY_MESSAGE = 'RENSON_DEVICE/JSON?';
@@ -92,4 +93,58 @@ function discoverHealthboxes({ duration = 5000, log = () => {} } = {}) {
   });
 }
 
-module.exports = { discoverHealthboxes };
+/** IPv4 addresses on a private (or loopback) network; only those are ever scanned. */
+function scannableBase(address) {
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(:\d{1,5})?$/.exec(String(address || '').trim());
+  if (!match) return null;
+  const [a, b, c, d] = match.slice(1, 5).map(Number);
+  if ([a, b, c, d].some((n) => n > 255)) return null;
+  const isPrivate = a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+  if (!isPrivate) return null;
+  return {
+    prefix: `${a}.${b}.${c}.`, host: d, port: match[5] || '',
+  };
+}
+
+/**
+ * Fallback when the UDP broadcast gets no answer (broadcasts filtered, Homey app running in Docker, ...):
+ * asks every address of the /24 around the last known IP for /v2/api/data/current and returns the
+ * first one that match(current) accepts, as { ip, current }, or null. Only private networks are scanned.
+ */
+async function scanSubnet({
+  around, match, log = () => {}, concurrency = 32, timeout = 1500,
+}) {
+  const base = scannableBase(around);
+  if (!base) {
+    log(`[Scan] ${around || '<none>'} is not a private IPv4 address, not scanning`);
+    return null;
+  }
+  // Nearest addresses first: a DHCP server usually hands out a nearby address.
+  const hosts = [];
+  for (let distance = 1; distance < 254; distance++) {
+    [base.host + distance, base.host - distance].forEach((host) => {
+      if (host >= 1 && host <= 254 && !hosts.includes(host)) hosts.push(host);
+    });
+  }
+  const started = Date.now();
+  log(`[Scan] Asking ${hosts.length} addresses ${base.prefix}1-254${base.port} for the Healthbox`);
+  let found = null;
+  let answered = 0;
+  let next = 0;
+  const worker = async () => {
+    while (!found && next < hosts.length) {
+      const ip = `${base.prefix}${hosts[next++]}${base.port}`;
+      try {
+        const current = await new HealthboxApi(ip, { timeout }).getCurrent();
+        answered++;
+        if (!found && match(current)) found = { ip, current };
+        else log(`[Scan] ${ip} answers /data/current but is not this Healthbox`);
+      } catch (err) { /* nothing there, or not a Healthbox */ }
+    }
+  };
+  await Promise.all(Array.from({ length: concurrency }, worker));
+  log(`[Scan] ${found ? `Found at ${found.ip}` : 'Not found'} after ${Date.now() - started}ms (${answered} Healthbox-like answer(s))`);
+  return found;
+}
+
+module.exports = { discoverHealthboxes, scanSubnet, scannableBase };

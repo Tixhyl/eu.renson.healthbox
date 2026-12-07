@@ -40,6 +40,34 @@
     },
     "settings": {
       "saved_unreachable": "Saved, but no Healthbox answers at __ip__ right now."
+    },
+    "repair": {
+      "title": "Check the connection",
+      "intro": "Test the IP address and API key of this Healthbox. When the Healthbox does not answer, Homey searches the network for it. Save applies the address and key to the Healthbox and all its rooms.",
+      "key_hint": "Testing a new key sends it to the Healthbox. If it is refused, the previous key is put back.",
+      "test": "Test",
+      "save": "Test and save",
+      "testing": "Testing... this can take up to a minute when Homey has to search the network.",
+      "saved": "Saved for the Healthbox and all its rooms.",
+      "not_saved": "Not saved: fix the problems marked with a cross first.",
+      "status_ok": "Connected to __ip__ (last update __time__).",
+      "status_fail": "Not connected to __ip__: __error__",
+      "invalid_ip": "This is not a valid IP address.",
+      "reach_ok": "The Healthbox answers at __ip__ (__ms__ ms).",
+      "reach_fail": "No answer at __ip__ (__reason__).",
+      "search_fail": "The Healthbox was not found on the network either. Check that it is powered and connected, and look up its address in your router.",
+      "search_found": "This Healthbox was found at __ip__. Press \"Test and save\" to use that address.",
+      "other_healthbox": "__ip__ is another Healthbox (warranty number __id__).",
+      "same_id": "It is this Healthbox (warranty number __id__).",
+      "same_rooms": "It is this Healthbox (same rooms).",
+      "identity_unknown": "Could not confirm that it is the same Healthbox (it does not report its warranty number).",
+      "key_none": "No API key: ventilation and boost work, the room sensors (temperature, humidity, CO2, VOC) do not.",
+      "key_ok": "The Healthbox accepts the API key.",
+      "key_fail": "The Healthbox does not accept this API key.",
+      "key_error": "The API key could not be checked right now.",
+      "rooms": "__rooms__ rooms, __sensors__ with sensor values.",
+      "fan_ok": "Ventilation unit answers (__rpm__ rpm).",
+      "fan_fail": "The ventilation unit values could not be read."
     }
   }
 }
