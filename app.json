@@ -1020,6 +1020,35 @@
       },
       "icon": "./assets/bypass.svg"
     },
+    "error_count": {
+      "type": "number",
+      "title": {
+        "en": "Errors",
+        "nl": "Fouten"
+      },
+      "uiComponent": "sensor",
+      "getable": true,
+      "setable": false,
+      "decimals": 0,
+      "insights": true,
+      "icon": "/assets/airquality.svg"
+    },
+    "fan_pressure": {
+      "type": "number",
+      "title": {
+        "en": "Fan pressure",
+        "nl": "Ventilatordruk"
+      },
+      "uiComponent": "sensor",
+      "getable": true,
+      "setable": false,
+      "units": {
+        "en": "Pa"
+      },
+      "decimals": 1,
+      "insights": true,
+      "icon": "/assets/rpm.svg"
+    },
     "filter_days": {
       "type": "number",
       "title": {
@@ -1081,6 +1110,17 @@
       "setable": true,
       "uiComponent": "slider"
     },
+    "main_pollutant": {
+      "type": "string",
+      "title": {
+        "en": "Main pollutant",
+        "nl": "Belangrijkste vervuiler"
+      },
+      "uiComponent": "sensor",
+      "getable": true,
+      "setable": false,
+      "icon": "/assets/airquality.svg"
+    },
     "measure_airqualityindex": {
       "type": "number",
       "title": {
@@ -1136,7 +1176,7 @@
       "getable": true,
       "setable": false,
       "units": {
-        "en": ""
+        "en": "ppm"
       },
       "insights": true,
       "icon": "/assets/airquality.svg"
@@ -1231,6 +1271,33 @@
       "getable": true,
       "setable": true,
       "uiComponent": "picker"
+    },
+    "ventilation_profile": {
+      "type": "string",
+      "title": {
+        "en": "Ventilation profile",
+        "nl": "Ventilatieprofiel"
+      },
+      "uiComponent": "sensor",
+      "getable": true,
+      "setable": false,
+      "icon": "/assets/airquality.svg"
+    },
+    "ventilation_rate": {
+      "type": "number",
+      "title": {
+        "en": "Ventilation rate",
+        "nl": "Ventilatiegraad"
+      },
+      "uiComponent": "sensor",
+      "getable": true,
+      "setable": false,
+      "units": {
+        "en": "%"
+      },
+      "decimals": 0,
+      "insights": true,
+      "icon": "/assets/flowrate.svg"
     }
   }
 }

@@ -17,12 +17,13 @@ const BOX_CAPABILITIES = [
   'measure_airqualityindex',
 ];
 const ROOM_CAPABILITIES = ['measure_flowrate', 'boost', 'timeleft', 'level', 'timepicker'];
+// Sensor type -> [capability, parameter holding the value]
 const SENSOR_CAPABILITIES = {
-  'indoor temperature': 'measure_temperature',
-  'indoor relative humidity': 'measure_humidity',
-  'indoor CO2': 'measure_co2',
-  'indoor air quality index': 'measure_airqualityindex',
-  'indoor volatile organic compounds': 'measure_voc',
+  'indoor temperature': ['measure_temperature', 'temperature'],
+  'indoor relative humidity': ['measure_humidity', 'humidity'],
+  'indoor CO2': ['measure_co2', 'concentration'],
+  'indoor air quality index': ['measure_airqualityindex', 'index'],
+  'indoor volatile organic compounds': ['measure_voc', 'concentration'],
 };
 
 function validHost(ip) {
@@ -301,9 +302,14 @@ class HealthboxDriver extends Driver {
       const sensors = Array.isArray(room.data.sensor) ? room.data.sensor : [];
       const capabilities = ROOM_CAPABILITIES.slice();
       sensors.forEach((sensor) => {
-        const capability = sensor && SENSOR_CAPABILITIES[sensor.type];
-        if (capability && !capabilities.includes(capability)) capabilities.push(capability);
+        const known = sensor && SENSOR_CAPABILITIES[sensor.type];
+        // Only sensors that report a value: a listed sensor without values would show an empty tile.
+        const hasValue = known && sensor.parameter && sensor.parameter[known[1]]
+          && sensor.parameter[known[1]].value !== undefined && sensor.parameter[known[1]].value !== null;
+        if (hasValue && !capabilities.includes(known[0])) capabilities.push(known[0]);
       });
+      if (room.data.parameter && room.data.parameter.nominal) capabilities.push('ventilation_rate');
+      if (room.data.profile_name) capabilities.push('ventilation_profile');
       devices.push({
         name: room.name || `Room ${room.id}`,
         class: 'other',

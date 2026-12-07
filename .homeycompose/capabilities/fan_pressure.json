@@ -1,0 +1,16 @@
+{
+    "type": "number",
+    "title": {
+        "en": "Fan pressure",
+        "nl": "Ventilatordruk"
+    },
+    "uiComponent": "sensor",
+    "getable": true,
+    "setable": false,
+    "units": {
+        "en": "Pa"
+    },
+    "decimals": 1,
+    "insights": true,
+    "icon": "/assets/rpm.svg"
+}

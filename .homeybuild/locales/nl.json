@@ -67,6 +67,18 @@
       "rooms": "__rooms__ kamers, __sensors__ met sensorwaarden.",
       "fan_ok": "Ventilatie-unit antwoordt (__rpm__ rpm).",
       "fan_fail": "De waarden van de ventilatie-unit konden niet gelezen worden."
+    },
+    "profile": {
+      "eco": "Eco",
+      "health": "Health",
+      "intensive": "Intensief"
+    },
+    "pollutant": {
+      "none": "Geen",
+      "co2": "CO2",
+      "relative_humidity": "Vochtigheid",
+      "volatile_organic_compounds": "VOC",
+      "air_quality_index": "Luchtkwaliteit"
     }
   }
 }

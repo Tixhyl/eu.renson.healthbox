@@ -1,0 +1,13 @@
+{
+    "type": "number",
+    "title": {
+        "en": "Errors",
+        "nl": "Fouten"
+    },
+    "uiComponent": "sensor",
+    "getable": true,
+    "setable": false,
+    "decimals": 0,
+    "insights": true,
+    "icon": "/assets/airquality.svg"
+}

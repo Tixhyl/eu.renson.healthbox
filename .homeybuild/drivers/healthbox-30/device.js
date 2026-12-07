@@ -190,16 +190,30 @@ class HealthboxDevice extends Device {
     this.missingLogged = false;
     if (!this.getAvailable()) await this.setAvailable();
 
-    const actuator = Array.isArray(room.actuator) ? room.actuator[0] : undefined;
-    const flow = toNumber(dig(actuator, 'parameter', 'flow_rate', 'value'), 1);
+    const actuators = Array.isArray(room.actuator) ? room.actuator : [];
+    const actuator = actuators.find((a) => a && a.type === 'air valve') || actuators[0];
+    const rawFlow = toNumber(dig(actuator, 'parameter', 'flow_rate', 'value'), 3);
+    const flow = rawFlow === null ? null : toNumber(rawFlow, 1);
     await this.setValue('measure_flowrate', flow);
     await this.triggerOnChange('measure_flowrate_changed', 'measure_flowrate', flow);
+
+    // Ventilation rate: current flow as a percentage of the room's nominal flow (as the Renson app shows it).
+    const nominal = toNumber(dig(room, 'parameter', 'nominal', 'value'), 3);
+    if (rawFlow !== null && nominal > 0) await this.setValue('ventilation_rate', Math.round((rawFlow / nominal) * 100));
+
+    if (typeof room.profile_name === 'string' && room.profile_name.trim()) {
+      await this.setValue('ventilation_profile', this.translated('profile', room.profile_name));
+    }
 
     if (Array.isArray(room.sensor)) {
       for (const sensor of room.sensor) {
         const known = sensor && ROOM_SENSORS.find((s) => s.type === sensor.type);
+        // A sensor can be listed without values (seen for VOC); its capability is then not added.
         if (known) {
           await this.setValue(known.capability, toNumber(dig(sensor, 'parameter', known.parameter, 'value'), known.decimals));
+        } else if (sensor && sensor.type && !this.unknownSensorsLogged) {
+          this.dlog(`Unknown sensor type "${sensor.type}": ${JSON.stringify(sensor.parameter).slice(0, 300)}`);
+          this.unknownSensorsLogged = true;
         }
       }
     }
@@ -229,13 +243,40 @@ class HealthboxDevice extends Device {
       await this.setValue('measure_flowrate', flow);
       await this.triggerOnChange('measure_flowrate_changed', 'measure_flowrate', flow);
       await this.setValue('measure_power', toNumber(fan.power, 1));
+      await this.setValue('measure_voltage', toNumber(fan.voltage, 1));
+      await this.setValue('fan_pressure', toNumber(fan.pressure, 1));
     }
     const sensors = Array.isArray(current.sensor) ? current.sensor : [];
     const aqiSensor = sensors.find((s) => s && s.type === 'global air quality index') || sensors[0];
     const aqi = toNumber(dig(aqiSensor, 'parameter', 'index', 'value'), 0);
     await this.setValue('measure_airqualityindex', aqi);
     await this.triggerOnChange('measure_airqualityindex_changed', 'measure_airqualityindex', aqi);
+
+    // The Healthbox names what drives the air quality index (only when it is high) and in which room.
+    const pollutant = dig(aqiSensor, 'parameter', 'main_pollutant', 'value');
+    if (pollutant !== undefined) {
+      const where = dig(aqiSensor, 'parameter', 'room', 'value');
+      const text = String(pollutant).trim()
+        ? `${this.translated('pollutant', pollutant)}${where ? ` (${where})` : ''}`
+        : this.homey.__('healthbox.pollutant.none');
+      await this.setValue('main_pollutant', text);
+    }
     if (anyBoost !== null) await this.setValue('boost', anyBoost);
+  }
+
+  /** Number of errors the Healthbox reports (GET /v2/device/error), read now and then. */
+  async updateErrors(count) {
+    await this.setValue('error_count', count);
+  }
+
+  /** "indoor CO2" -> "CO2", "health" -> "Health"; unknown values are shown as they come. */
+  translated(group, value) {
+    const key = String(value).trim().toLowerCase().replace(/^indoor /, '')
+      .replace(/[^a-z0-9]+/g, '_');
+    const text = this.homey.__(`healthbox.${group}.${key}`);
+    if (text && !text.startsWith('healthbox.')) return text;
+    const raw = String(value).trim();
+    return raw.charAt(0).toUpperCase() + raw.slice(1);
   }
 
   // ---- commands ---------------------------------------------------------------

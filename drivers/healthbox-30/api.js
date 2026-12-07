@@ -95,6 +95,16 @@ class HealthboxApi {
     return this.request('GET', '/v2/device/fan');
   }
 
+  /** Errors the Healthbox currently reports (a list). */
+  getErrors() {
+    return this.request('GET', '/v2/device/error');
+  }
+
+  /** General unit information, including the firmware version. */
+  getCoreGlobal() {
+    return this.request('GET', '/renson_core/v2/global');
+  }
+
   /** { enable, level, timeout, remaining } for one room. */
   getBoost(roomId) {
     return this.request('GET', `/v2/api/boost/${roomId}`);

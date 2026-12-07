@@ -12,6 +12,7 @@ const FAILURES_BEFORE_UNAVAILABLE = 3; // same as v1.5.x
 const REDISCOVERY_BACKOFF_MS = [2 * 60 * 1000, 5 * 60 * 1000, 10 * 60 * 1000];
 const KEY_RECHECK_MS = 30 * 60 * 1000;
 const STATS_INTERVAL_MS = 60 * 60 * 1000;
+const SLOW_VALUES_MS = 5 * 60 * 1000;
 
 function sameValue(a, b) {
   return (a === undefined || a === null ? '' : a) === (b === undefined || b === null ? '' : b);
@@ -290,14 +291,52 @@ class HealthboxConnection {
         .updateRoom(current.room ? current.room[device.roomId] : undefined, boosts[index])
         .catch((err) => this.error(`Updating "${device.getName()}" failed:`, err.message))));
       if (box) {
+        if (fan && !this.fanLogged) {
+          this.fanLogged = true;
+          this.log(`Fan values: ${JSON.stringify(fan).slice(0, 500)}`);
+        }
         const anyBoost = rooms.length ? boosts.some((boost) => boost && boost.enable === true) : null;
         await box.updateBox(current, fan, anyBoost)
           .catch((err) => this.error(`Updating "${box.getName()}" failed:`, err.message));
+        await this.readSlowValues(box);
       }
     } catch (err) {
       await this.handleFailure(err);
     } finally {
       this.polling = false;
+    }
+  }
+
+  /** Values that rarely change: the error list every ~5 minutes, the firmware once. Never fails the poll. */
+  async readSlowValues(box) {
+    if (Date.now() - (this.slowReadAt || 0) < SLOW_VALUES_MS) return;
+    this.slowReadAt = Date.now();
+    try {
+      const errors = await this.api.getErrors();
+      let list = null;
+      if (Array.isArray(errors)) list = errors;
+      else if (errors && Array.isArray(errors.errors)) list = errors.errors;
+      const count = list ? list.length : null;
+      if (count !== this.lastErrorCount) {
+        this.log(`Healthbox reports ${count === null ? 'an unknown error format' : `${count} error(s)`}: ${JSON.stringify(errors).slice(0, 500)}`);
+        this.lastErrorCount = count;
+      }
+      if (count !== null) await box.updateErrors(count);
+    } catch (err) {
+      this.partialFailure('errors', err);
+    }
+    if (!this.firmwareRead) {
+      this.firmwareRead = true;
+      try {
+        const global = await this.api.getCoreGlobal();
+        const key = global && typeof global === 'object' ? Object.keys(global).find((k) => /firmware/i.test(k)) : undefined;
+        const value = key && global[key];
+        const firmware = value && typeof value === 'object' ? value.value : value;
+        this.log(`Unit information fields: ${global && typeof global === 'object' ? Object.keys(global).join(', ') : typeof global}; firmware ${firmware || '?'}`);
+        if (firmware && typeof firmware !== 'object') await this.setInfo({ firmware: String(firmware) });
+      } catch (err) {
+        this.partialFailure('unit information', err);
+      }
     }
   }
 

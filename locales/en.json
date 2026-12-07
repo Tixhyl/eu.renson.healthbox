@@ -67,6 +67,18 @@
       "rooms": "__rooms__ rooms, __sensors__ with sensor values.",
       "fan_ok": "Ventilation unit answers (__rpm__ rpm).",
       "fan_fail": "The ventilation unit values could not be read."
+    },
+    "profile": {
+      "eco": "Eco",
+      "health": "Health",
+      "intensive": "Intensive"
+    },
+    "pollutant": {
+      "none": "None",
+      "co2": "CO2",
+      "relative_humidity": "Humidity",
+      "volatile_organic_compounds": "VOC",
+      "air_quality_index": "Air quality"
     }
   }
 }
