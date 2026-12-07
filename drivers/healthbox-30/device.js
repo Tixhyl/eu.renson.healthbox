@@ -82,6 +82,11 @@ class HealthboxDevice extends Device {
     if (this.isBox() && !this.hasCapability('measure_airqualityindex')) {
       await this.addCapability('measure_airqualityindex').catch(this.error);
     }
+    // Only test builds of v1.7.0 added this (the fan's control voltage, confusing as a tile); no release had it.
+    if (this.isBox() && this.hasCapability('measure_voltage')) {
+      await this.removeCapability('measure_voltage').catch(this.error);
+      this.dlog('Removed the fan voltage tile added by a test build');
+    }
     this.registerMultipleCapabilityListener(['boost', 'timepicker', 'level'], (values) => this.onUiChange(values), 500);
     this.connection = this.driver.connectionFor(this.healthboxId);
     this.connection.register(this);
@@ -243,7 +248,6 @@ class HealthboxDevice extends Device {
       await this.setValue('measure_flowrate', flow);
       await this.triggerOnChange('measure_flowrate_changed', 'measure_flowrate', flow);
       await this.setValue('measure_power', toNumber(fan.power, 1));
-      await this.setValue('measure_voltage', toNumber(fan.voltage, 1));
       await this.setValue('fan_pressure', toNumber(fan.pressure, 1));
     }
     const sensors = Array.isArray(current.sensor) ? current.sensor : [];
