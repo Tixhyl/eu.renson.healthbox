@@ -67,5 +67,14 @@
   },
   "1.5.3": {
     "en": "Bugfix"
+  },
+  "1.6.0": {
+    "en": "added support for renson flux"
+  },
+  "1.6.1": {
+    "en": "flux bug fixes"
+  },
+  "1.6.2": {
+    "en": "flux bug fixes"
   }
 }

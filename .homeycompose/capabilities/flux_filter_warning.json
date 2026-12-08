@@ -1,0 +1,13 @@
+{
+  "type": "boolean",
+  "title": { "en": "Filter warning", "nl": "Filterwaarschuwing" },
+  "titleTrue": { "en": "Replace filter", "nl": "Filter vervangen" },
+  "titleFalse": { "en": "OK", "nl": "OK" },
+  "insightsTitleTrue": { "en": "Filter warning on", "nl": "Filterwaarschuwing aan" },
+  "insightsTitleFalse": { "en": "Filter warning off", "nl": "Filterwaarschuwing uit" },
+  "getable": true,
+  "setable": false,
+  "insights": true,
+  "uiComponent": "sensor",
+  "icon": "/assets/airquality.svg"
+}

@@ -1,0 +1,8 @@
+{
+  "type": "string",
+  "title": { "en": "Humidity level", "nl": "Luchtvochtigheid niveau" },
+  "getable": true,
+  "setable": false,
+  "uiComponent": "sensor",
+  "icon": "/assets/airquality.svg"
+}

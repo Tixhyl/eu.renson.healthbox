@@ -1,0 +1,120 @@
+[
+  {
+    "type": "group",
+    "label": {
+      "en": "Connection",
+      "nl": "Verbinding"
+    },
+    "children": [
+      {
+        "id": "ip",
+        "type": "text",
+        "label": {
+          "en": "IP address",
+          "nl": "IP-adres"
+        },
+        "value": ""
+      },
+      {
+        "id": "api_key",
+        "type": "password",
+        "label": {
+          "en": "API key",
+          "nl": "API-sleutel"
+        },
+        "hint": {
+          "en": "The authentication code on the warranty document delivered with your Renson Flux.",
+          "nl": "De authenticatiecode op het garantiedocument dat bij uw Renson Flux geleverd werd."
+        },
+        "value": ""
+      },
+      {
+        "id": "poll_interval",
+        "type": "number",
+        "label": {
+          "en": "Refresh interval",
+          "nl": "Verversingsinterval"
+        },
+        "units": {
+          "en": "seconds",
+          "nl": "seconden"
+        },
+        "min": 15,
+        "max": 3600,
+        "value": 60
+      }
+    ]
+  },
+  {
+    "type": "group",
+    "label": {
+      "en": "Ventilation limits",
+      "nl": "Ventilatielimieten"
+    },
+    "children": [
+      {
+        "id": "lower_limit",
+        "type": "label",
+        "label": {
+          "en": "Lower limit",
+          "nl": "Ondergrens"
+        },
+        "value": "-"
+      },
+      {
+        "id": "upper_limit",
+        "type": "label",
+        "label": {
+          "en": "Upper limit",
+          "nl": "Bovengrens"
+        },
+        "value": "-"
+      }
+    ]
+  },
+  {
+    "type": "group",
+    "label": {
+      "en": "Unit information",
+      "nl": "Toestelinformatie"
+    },
+    "children": [
+      {
+        "id": "model",
+        "type": "label",
+        "label": {
+          "en": "Model",
+          "nl": "Model"
+        },
+        "value": "-"
+      },
+      {
+        "id": "firmware",
+        "type": "label",
+        "label": {
+          "en": "Firmware",
+          "nl": "Firmware"
+        },
+        "value": "-"
+      },
+      {
+        "id": "serial",
+        "type": "label",
+        "label": {
+          "en": "Serial number",
+          "nl": "Serienummer"
+        },
+        "value": "-"
+      },
+      {
+        "id": "warranty_number",
+        "type": "label",
+        "label": {
+          "en": "Warranty number",
+          "nl": "Garantienummer"
+        },
+        "value": "-"
+      }
+    ]
+  }
+]

@@ -1,0 +1,13 @@
+{
+  "type": "boolean",
+  "title": { "en": "Unit problem", "nl": "Probleem toestel" },
+  "titleTrue": { "en": "Problem", "nl": "Probleem" },
+  "titleFalse": { "en": "OK", "nl": "OK" },
+  "insightsTitleTrue": { "en": "Unit reports a problem", "nl": "Toestel meldt een probleem" },
+  "insightsTitleFalse": { "en": "Unit OK", "nl": "Toestel OK" },
+  "getable": true,
+  "setable": false,
+  "insights": true,
+  "uiComponent": "sensor",
+  "icon": "/assets/frost.svg"
+}
