@@ -1,0 +1,647 @@
+'use strict';
+
+const { Device } = require('homey');
+const { FluxApi, maskKey } = require('./api');
+const { discoverFluxDevices } = require('./discovery');
+
+const DEFAULT_POLL_SECONDS = 60;
+const MIN_POLL_SECONDS = 15;
+const REFRESH_AFTER_COMMAND_MS = 3000;
+const MAX_FAILURES_BEFORE_UNAVAILABLE = 3;
+// The Flux accepts manual timers of at most 120 minutes; sleep mode keeps re-sending.
+const SLEEP_CHUNK_MINUTES = 120;
+const MINUTE = 60 * 1000;
+const STATS_INTERVAL = 60 * MINUTE;
+const KNOWN_VENTILATION_FIELDS = ['mode', 'percent', 'preset', 'limits', 'breeze'];
+const KNOWN_GLOBAL_FIELDS = ['device_details', 'error', 'filter_warning', 'operational'];
+const KNOWN_SENSOR_FIELDS = ['level', 'enable'];
+
+// Paths outside the documented third-party API that the Renson web UI uses on related
+// units (Flux Go, same firmware line). Probed once per start, read-only, with the normal
+// API key, to learn whether live fan data is available in automatic mode.
+const EXPLORE_PATHS = [
+  '/api/v1/thirdparty',
+  '/api/v1/decision',
+  '/api/v1/decision/status',
+  '/api/v1/decision/sensor_values',
+  '/api/v1/filter/current_lifetime',
+];
+const KNOWN_MODES = ['automatic', 'manual'];
+
+const BASE_CAPABILITIES = ['flux_mode', 'flux_fan_speed', 'breeze_active', 'flux_filter_warning', 'flux_problem'];
+const SENSOR_CAPABILITIES = {
+  co2: 'flux_co2_level',
+  voc: 'flux_voc_level',
+  humidity: 'flux_humidity_level',
+};
+
+function titleCase(value) {
+  return String(value)
+    .replace(/_/g, ' ')
+    .toLowerCase()
+    .replace(/(^|\s)\S/g, (c) => c.toUpperCase());
+}
+
+class RensonFluxDevice extends Device {
+
+  /** Log with the device name, so reports with several Flux units stay readable. */
+  dlog(...args) {
+    this.log(`[Flux "${this.getName()}"]`, ...args);
+  }
+
+  derror(...args) {
+    this.error(`[Flux "${this.getName()}"]`, ...args);
+  }
+
+  async onInit() {
+    this.failures = 0;
+    this.unavailableSince = null;
+    this.stats = {
+      ok: 0, failed: 0, since: Date.now(), lastError: null,
+    };
+    this.lastRaw = {};
+    this.pollTimer = null;
+    this.sleepTimer = null;
+    this.refreshTimer = null;
+    this.rediscovering = false;
+    this.last = {};
+
+    this.dlog(`Initializing: id=${this.getData().id}, ip=${this.getSetting('ip')}, key=${maskKey(this.getSetting('api_key'))}, `
+      + `poll=${this.getPollInterval() / 1000}s, store=${JSON.stringify(this.getStore())}`);
+
+    for (const capability of BASE_CAPABILITIES) {
+      if (!this.hasCapability(capability)) {
+        this.dlog(`Adding missing capability ${capability}`);
+        await this.addCapability(capability).catch((err) => this.derror(`addCapability ${capability} failed:`, err.message));
+      }
+    }
+    this.dlog(`Capabilities: ${this.getCapabilities().join(', ')}`);
+
+    this.createApi();
+    this.resumeSleep();
+    await this.poll();
+    this.schedulePolling();
+
+    this.dlog('Initialized');
+    this.fillInfoFromDiscovery().catch((err) => this.derror('Reading unit info failed:', err.message));
+    this.homey.setTimeout(() => this.exploreApi().catch((err) => this.derror('API exploration failed:', err.message)), 10 * 1000);
+  }
+
+  async onAdded() {
+    this.dlog('Device added by the user');
+  }
+
+  async onRenamed(name) {
+    this.dlog(`Renamed to "${name}"`);
+  }
+
+  createApi() {
+    this.api = new FluxApi(this.getSetting('ip'), this.getSetting('api_key'), { log: (...args) => this.dlog(...args) });
+    this.dlog(`API client: ${this.api.describe()}`);
+  }
+
+  setCap(capability, value) {
+    if (!this.hasCapability(capability)) return Promise.resolve();
+    return this.setCapabilityValue(capability, value)
+      .catch((err) => this.derror(`setCapabilityValue(${capability}, ${JSON.stringify(value)}) failed:`, err.message));
+  }
+
+  fireTrigger(id, tokens) {
+    this.dlog(`Trigger "${id}"${tokens ? ` tokens=${JSON.stringify(tokens)}` : ''}`);
+    return this.homey.flow.getDeviceTriggerCard(id)
+      .trigger(this, tokens)
+      .catch((err) => this.derror(`Trigger "${id}" failed:`, err.message));
+  }
+
+  /** Logs a raw API answer the first time and whenever it changes. */
+  logRawIfChanged(endpoint, data) {
+    const json = JSON.stringify(data);
+    if (this.lastRaw[endpoint] !== json) {
+      this.dlog(`${this.lastRaw[endpoint] === undefined ? 'Raw' : 'Changed'} ${endpoint}: ${json}`);
+      this.lastRaw[endpoint] = json;
+    }
+  }
+
+  getPollInterval() {
+    const seconds = Number(this.getSetting('poll_interval')) || DEFAULT_POLL_SECONDS;
+    return Math.max(MIN_POLL_SECONDS, seconds) * 1000;
+  }
+
+  schedulePolling() {
+    if (this.pollTimer) this.homey.clearInterval(this.pollTimer);
+    this.pollTimer = this.homey.setInterval(() => this.poll(), this.getPollInterval());
+    this.dlog(`Polling every ${this.getPollInterval() / 1000}s`);
+  }
+
+  /** Called after repair. */
+  async reconnect() {
+    this.dlog('Reconnecting with new settings');
+    this.lastRaw = {};
+    this.createApi();
+    this.failures = 0;
+    await this.poll();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Polling
+  // ---------------------------------------------------------------------------
+
+  async poll() {
+    if (this.polling) return;
+    this.polling = true;
+    // While a unit stays offline, only log every 10th failed poll in full.
+    this.api.quiet = !this.isLoudFailure(this.failures + 1);
+    try {
+      const [ventilation, sensors, global] = await Promise.all([
+        this.api.getVentilation(),
+        this.api.getSensors().catch((err) => {
+          // Sensors are optional; don't mark the device unavailable for this alone.
+          if (this.lastRaw.sensorsError !== err.message) {
+            this.dlog(`Could not read /sensors (not fatal, logged once until it changes): ${err.message}`);
+            this.lastRaw.sensorsError = err.message;
+          }
+          return null;
+        }),
+        this.api.getGlobal().catch((err) => {
+          if (this.lastRaw.globalError !== err.message) {
+            this.dlog(`Could not read /global (not fatal, logged once until it changes): ${err.message}`);
+            this.lastRaw.globalError = err.message;
+          }
+          return null;
+        }),
+      ]);
+
+      this.logRawIfChanged('/ventilation', ventilation);
+      if (sensors) this.logRawIfChanged('/sensors', sensors);
+      if (global) this.logRawIfChanged('/global', global);
+
+      await this.updateVentilation(ventilation);
+      if (sensors) await this.updateSensors(sensors);
+      if (global) await this.updateGlobal(global);
+
+      if (this.failures > 0) this.dlog(`Connection OK again after ${this.failures} failed poll(s)`);
+      this.failures = 0;
+      this.stats.ok++;
+      if (!this.getAvailable()) {
+        const downFor = this.unavailableSince ? Math.round((Date.now() - this.unavailableSince) / 1000) : '?';
+        this.dlog(`Marking available again (was unavailable for ${downFor}s)`);
+        this.unavailableSince = null;
+        await this.setAvailable();
+      }
+    } catch (err) {
+      this.failures++;
+      this.stats.failed++;
+      this.stats.lastError = err.message;
+      if (this.isLoudFailure(this.failures)) {
+        this.derror(`Poll failed (${this.failures} in a row${this.failures > MAX_FAILURES_BEFORE_UNAVAILABLE ? ', only every 10th is logged while offline' : ''}): ${err.message}`
+        + `${err.statusCode ? ` [HTTP ${err.statusCode}]` : ''}${err.code ? ` [${err.code}]` : ''}`);
+      }
+      if (this.failures >= MAX_FAILURES_BEFORE_UNAVAILABLE) {
+        const badKey = err.statusCode === 401 || err.statusCode === 403;
+        const message = badKey ? this.homey.__('flux.errors.invalid_key') : this.homey.__('flux.errors.unreachable');
+        if (this.getAvailable()) {
+          this.dlog(`Marking unavailable after ${this.failures} failed polls (${badKey ? 'API key rejected' : 'unreachable'})`);
+          this.unavailableSince = Date.now();
+        }
+        await this.setUnavailable(message).catch((e) => this.derror('setUnavailable failed:', e.message));
+        if (!badKey) this.rediscover();
+      }
+    } finally {
+      this.polling = false;
+      this.logStats();
+    }
+  }
+
+  isLoudFailure(n) {
+    return n <= MAX_FAILURES_BEFORE_UNAVAILABLE || n % 10 === 0;
+  }
+
+  /** Hourly summary, so a report shows how stable the connection was. */
+  logStats() {
+    if (Date.now() - this.stats.since < STATS_INTERVAL) return;
+    this.dlog(`Stats last ${Math.round((Date.now() - this.stats.since) / MINUTE)} min: ${this.stats.ok} polls OK, `
+      + `${this.stats.failed} failed${this.stats.lastError ? ` (last error: ${this.stats.lastError})` : ''}`);
+    this.stats = {
+      ok: 0, failed: 0, since: Date.now(), lastError: null,
+    };
+  }
+
+  async updateVentilation(data) {
+    const mode = data.mode ? String(data.mode).toLowerCase() : null;
+    // Only reported in manual mode; in automatic mode the third-party API gives no speed.
+    const percent = typeof data.percent === 'number' ? Math.round(data.percent) : null;
+    const preset = data.preset ? String(data.preset).toLowerCase() : null;
+    // Breeze is only reported in automatic mode. When it is missing, keep the last known
+    // state instead of switching it off (which fired breeze on/off triggers on every mode change).
+    const breezeReported = Boolean(data.breeze && typeof data.breeze === 'object');
+    const breeze = breezeReported ? Boolean(data.breeze.enable) : this.last.breeze;
+
+    // Shape checks: anything unexpected is logged once, so the driver can be adjusted.
+    const unknownFields = Object.keys(data).filter((k) => !KNOWN_VENTILATION_FIELDS.includes(k));
+    this.warnOnce('ventFields', unknownFields.length ? `/ventilation has fields the driver does not use yet: ${unknownFields.join(', ')}` : null);
+    let modeWarning = null;
+    if (!mode) modeWarning = '/ventilation has no "mode" field';
+    else if (!KNOWN_MODES.includes(mode)) modeWarning = `Unknown mode "${data.mode}" (shown as-is)`;
+    this.warnOnce('mode', modeWarning);
+    this.warnOnce('percent', (data.percent !== undefined && data.percent !== null && typeof data.percent !== 'number')
+      ? `"percent" is not a number: ${JSON.stringify(data.percent)}` : null);
+    if (!breezeReported && !this.loggedBreezeMissing) {
+      this.loggedBreezeMissing = true;
+      this.dlog(`/ventilation has no "breeze" field in mode "${mode}", keeping the last known breeze state`);
+    }
+    if (mode === 'automatic' && percent === null && !this.loggedNoAutoPercent) {
+      this.loggedNoAutoPercent = true;
+      this.dlog('Automatic mode: the third-party API reports no fan percentage, so fan speed stays empty');
+    }
+
+    let modeText = this.homey.__('flux.mode.unknown');
+    if (mode === 'automatic') modeText = this.homey.__('flux.mode.automatic');
+    else if (mode === 'manual') {
+      let detail = null;
+      if (preset && preset !== 'unknown') detail = this.translate(`flux.preset.${preset}`, preset);
+      else if (percent !== null) detail = `${percent}%`;
+      modeText = detail ? `${this.homey.__('flux.mode.manual')} (${detail})` : this.homey.__('flux.mode.manual');
+    } else if (mode) modeText = titleCase(mode);
+
+    this.mode = mode;
+    await this.setCap('flux_mode', modeText);
+    await this.setCap('flux_fan_speed', percent);
+    if (breeze !== undefined) await this.setCap('breeze_active', breeze);
+
+    // Triggers (only on real changes, not on the first poll after start)
+    if (this.last.modeText !== undefined && this.last.modeText !== modeText) {
+      this.dlog(`Mode changed: "${this.last.modeText}" -> "${modeText}"`);
+      this.fireTrigger('flux_mode_changed', { mode: modeText, speed: percent !== null ? percent : 0 });
+    }
+    if (this.last.percent !== undefined && percent !== null && this.last.percent !== percent) {
+      this.fireTrigger('flux_fan_speed_changed', { speed: percent });
+    }
+    if (breezeReported && this.last.breeze !== undefined && this.last.breeze !== breeze) {
+      this.fireTrigger(breeze ? 'flux_breeze_activated' : 'flux_breeze_deactivated');
+    }
+    this.last.modeText = modeText;
+    this.last.percent = percent;
+    this.last.breeze = breeze;
+
+    // Ventilation limits are shown (read-only) in the device settings.
+    const limits = data.limits || {};
+    const lower = limits.lower_percent !== undefined ? `${limits.lower_percent}%` : '-';
+    const upper = limits.upper_percent !== undefined ? `${limits.upper_percent}%` : '-';
+    if (this.getSetting('lower_limit') !== lower || this.getSetting('upper_limit') !== upper) {
+      this.dlog(`Ventilation limits: lower ${lower}, upper ${upper}`);
+      await this.setSettings({ lower_limit: lower, upper_limit: upper })
+        .catch((err) => this.derror('Saving limits in settings failed:', err.message));
+    }
+  }
+
+  async updateSensors(data) {
+    const unknownSensors = Object.keys(data).filter((k) => !SENSOR_CAPABILITIES[k]);
+    this.warnOnce('sensorKeys', unknownSensors.length ? `/sensors has sensors the driver does not use yet: ${unknownSensors.join(', ')}` : null);
+
+    for (const [key, capability] of Object.entries(SENSOR_CAPABILITIES)) {
+      const sensor = data[key];
+      const raw = sensor && sensor.level;
+      if (sensor && typeof sensor === 'object') {
+        const extra = Object.keys(sensor).filter((k) => !KNOWN_SENSOR_FIELDS.includes(k));
+        this.warnOnce(`sensorFields_${key}`, extra.length ? `Sensor "${key}" has extra fields (e.g. a numeric value?): ${JSON.stringify(sensor)}` : null);
+      }
+      if (sensor && sensor.enable === false) {
+        this.warnOnce(`sensorMissing_${key}`, `Sensor "${key}" is disabled/not installed: ${JSON.stringify(sensor)}`);
+        continue;
+      }
+      if (!raw) {
+        // Sensor not installed: no tile for it
+        this.warnOnce(`sensorMissing_${key}`, `Sensor "${key}" not reported (not installed?): ${JSON.stringify(sensor)}`);
+        continue;
+      }
+
+      if (!this.hasCapability(capability)) {
+        this.dlog(`Sensor "${key}" detected, adding capability ${capability}`);
+        await this.addCapability(capability).catch((err) => this.derror(`addCapability ${capability} failed:`, err.message));
+      }
+
+      const levelKey = `flux.level.${String(raw).toLowerCase()}`;
+      const translated = this.homey.__(levelKey);
+      const hasText = Boolean(translated) && translated !== levelKey;
+      const level = hasText ? translated : titleCase(raw);
+      if (!hasText) this.warnOnce(`levelText_${key}_${raw}`, `No translation for sensor level "${raw}", shown as "${level}"`);
+      await this.setCap(capability, level);
+
+      const lastKey = `sensor_${key}`;
+      if (this.last[lastKey] !== undefined && this.last[lastKey] !== level) {
+        this.dlog(`Sensor "${key}" level changed: ${this.last[lastKey]} -> ${level}`);
+        this.fireTrigger(`flux_${key}_level_changed`, { level });
+      }
+      this.last[lastKey] = level;
+    }
+  }
+
+  /** Translated text for a locale key, or the raw value in title case if there is none. */
+  translate(key, fallback) {
+    const text = this.homey.__(key);
+    return (text && text !== key) ? text : titleCase(fallback);
+  }
+
+  async updateGlobal(data) {
+    const unknownFields = Object.keys(data).filter((k) => !KNOWN_GLOBAL_FIELDS.includes(k));
+    this.warnOnce('globalFields', unknownFields.length ? `/global has fields the driver does not use yet: ${unknownFields.join(', ')}` : null);
+
+    if (typeof data.filter_warning === 'boolean') {
+      const filter = data.filter_warning;
+      await this.setCap('flux_filter_warning', filter);
+      if (this.last.filter !== undefined && this.last.filter !== filter) {
+        this.dlog(`Filter warning ${filter ? 'ON' : 'off'}`);
+        if (filter) this.fireTrigger('flux_filter_warning_on');
+      }
+      this.last.filter = filter;
+    }
+
+    if (typeof data.error === 'boolean' || typeof data.operational === 'boolean') {
+      const problem = data.error === true || data.operational === false;
+      await this.setCap('flux_problem', problem);
+      if (this.last.problem !== undefined && this.last.problem !== problem) {
+        this.dlog(`Unit problem state ${problem ? 'ON' : 'off'} (error=${data.error}, operational=${data.operational})`);
+        if (problem) this.fireTrigger('flux_problem_on');
+      }
+      this.last.problem = problem;
+    }
+
+    // Keep the identity labels in the settings up to date.
+    const details = data.device_details || {};
+    const updates = {};
+    if (details.serial && this.getSetting('serial') !== String(details.serial)) updates.serial = String(details.serial);
+    if (details.warranty_number && this.getSetting('warranty_number') !== String(details.warranty_number)) {
+      updates.warranty_number = String(details.warranty_number);
+    }
+    if (Object.keys(updates).length) {
+      this.dlog(`Unit info from /global: ${JSON.stringify(updates)}`);
+      await this.setSettings(updates).catch((err) => this.derror('Saving unit info failed:', err.message));
+    }
+  }
+
+  /** Model and firmware only come from the discovery reply; fill them in for devices paired before v1.6.1. */
+  async fillInfoFromDiscovery() {
+    const id = this.getStoreValue('discovery_id');
+    const firmware = this.getSetting('firmware');
+    if (!id || (firmware && firmware !== '-')) return;
+    this.dlog('Reading model/firmware from the discovery reply');
+    const found = await discoverFluxDevices({ duration: 4000, log: (...args) => this.dlog(...args) });
+    const match = found.find((d) => d.id === id);
+    if (!match) {
+      this.dlog(`Unit ${id} did not answer discovery, model/firmware stay unknown`);
+      return;
+    }
+    const updates = {};
+    if (match.model) updates.model = match.model;
+    if (match.firmware) updates.firmware = match.firmware;
+    if (match.serial) updates.serial = match.serial;
+    this.dlog(`Unit info from discovery: ${JSON.stringify(updates)}`);
+    if (Object.keys(updates).length) await this.setSettings(updates);
+  }
+
+  /**
+   * Diagnostics: once per start, read a few endpoints outside the third-party API
+   * (read-only GETs with the normal API key) and log what they return. This tells
+   * us whether live fan data (speed, flow, rpm) is available in automatic mode.
+   */
+  async exploreApi() {
+    const api = new FluxApi(this.getSetting('ip'), this.getSetting('api_key'), {
+      log: (...args) => this.dlog('[Explore]', ...args), verbose: true, timeout: 5000,
+    });
+    this.dlog(`[Explore] Checking ${EXPLORE_PATHS.length} extra endpoints for live fan data (diagnostics only)`);
+    const summary = [];
+    for (const path of EXPLORE_PATHS) {
+      const result = await api.explore(path);
+      summary.push(`${path}=${result.status}`);
+    }
+    this.dlog(`[Explore] Done: ${summary.join(', ')}`);
+  }
+
+  /** Logs a message once per key, and again only when the message changes. */
+  warnOnce(key, message) {
+    this.warned = this.warned || {};
+    if (!message) {
+      delete this.warned[key];
+      return;
+    }
+    if (this.warned[key] === message) return;
+    this.warned[key] = message;
+    this.dlog(`Note: ${message}`);
+  }
+
+  refreshSoon() {
+    if (this.refreshTimer) this.homey.clearTimeout(this.refreshTimer);
+    this.refreshTimer = this.homey.setTimeout(() => {
+      this.refreshTimer = null;
+      this.poll();
+    }, REFRESH_AFTER_COMMAND_MS);
+  }
+
+  async rediscover() {
+    const id = this.getStoreValue('discovery_id');
+    if (this.rediscovering) return;
+    if (!id) {
+      this.warnOnce('rediscover', 'Cannot look for a new IP: no discovery id stored for this unit');
+      return;
+    }
+    if (this.lastRediscover && Date.now() - this.lastRediscover < 10 * MINUTE) return;
+    this.lastRediscover = Date.now();
+    this.rediscovering = true;
+    this.dlog(`Looking for this unit (id ${id}) on the network, maybe its IP changed`);
+    try {
+      const found = await discoverFluxDevices({ duration: 4000, log: (...args) => this.dlog(...args) });
+      const match = found.find((d) => d.id === id);
+      if (!match) {
+        this.dlog(`Rediscovery: unit ${id} not found (seen: ${found.map((d) => `${d.ip}=${d.id}`).join(', ') || 'none'})`);
+      } else if (match.ip === this.getSetting('ip')) {
+        this.dlog(`Rediscovery: unit still at ${match.ip}, so the IP did not change`);
+      } else {
+        this.dlog(`Unit moved from ${this.getSetting('ip')} to ${match.ip}, updating`);
+        await this.setSettings({ ip: match.ip });
+        this.createApi();
+        await this.poll();
+      }
+    } catch (err) {
+      this.derror('Rediscovery failed', err.message);
+    } finally {
+      this.rediscovering = false;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Commands (used by the flow cards)
+  // ---------------------------------------------------------------------------
+
+  getMode() {
+    return this.mode;
+  }
+
+  /** Sends a command, logs the outcome and refreshes the state shortly after. */
+  async command(label, fn) {
+    this.dlog(`Command: ${label} (current mode: ${this.mode || 'unknown'}, speed: ${this.getCapabilityValue('flux_fan_speed')})`);
+    try {
+      await fn();
+    } catch (err) {
+      this.derror(`Command ${label} FAILED: ${err.message}${err.statusCode ? ` [HTTP ${err.statusCode}]` : ''}${err.code ? ` [${err.code}]` : ''}`);
+      throw err;
+    }
+    this.dlog(`Command ${label} accepted, refreshing state in ${REFRESH_AFTER_COMMAND_MS / 1000}s`);
+    this.refreshSoon();
+  }
+
+  async setBoost(speed, timer) {
+    if (timer > SLEEP_CHUNK_MINUTES) {
+      this.dlog(`Note: boost timer ${timer} min is above ${SLEEP_CHUNK_MINUTES} min; the unit may refuse or cap it (sleep mode avoids this limit)`);
+    }
+    this.cancelSleep('boost');
+    await this.command(`boost ${speed}% for ${timer} min`, () => this.api.setManual(speed, timer));
+  }
+
+  async setMinimum(timer) {
+    if (timer > SLEEP_CHUNK_MINUTES) {
+      this.dlog(`Note: minimum timer ${timer} min is above ${SLEEP_CHUNK_MINUTES} min; the unit may refuse or cap it`);
+    }
+    this.cancelSleep('minimum');
+    await this.command(`minimum for ${timer} min`, () => this.api.setMinimum(timer));
+  }
+
+  async setAuto() {
+    this.cancelSleep('automatic');
+    await this.command('automatic', () => this.api.setAutomatic());
+  }
+
+  /**
+   * Runs at a fixed speed for longer than the Flux's 120 minute limit by
+   * re-sending the manual command, then returns to automatic.
+   * The end time is stored so the sequence survives an app restart.
+   */
+  async setSleep(speed, timer) {
+    this.cancelSleep('new sleep');
+    const sleep = { speed: Math.round(speed), until: Date.now() + Math.round(timer) * MINUTE };
+    await this.setStoreValue('sleep', sleep);
+    this.dlog(`Sleep started: ${sleep.speed}% for ${timer} min, until ${new Date(sleep.until).toISOString()}, `
+      + `about ${Math.ceil(timer / (SLEEP_CHUNK_MINUTES - 1))} command(s) of max ${SLEEP_CHUNK_MINUTES} min`);
+    await this.sleepStep(sleep);
+  }
+
+  isSleepRunning() {
+    const sleep = this.getStoreValue('sleep');
+    return Boolean(sleep && sleep.until > Date.now());
+  }
+
+  resumeSleep() {
+    const sleep = this.getStoreValue('sleep');
+    if (!sleep) return;
+    if (sleep.until > Date.now()) {
+      this.dlog(`Resuming sleep after restart: ${sleep.speed}% until ${new Date(sleep.until).toISOString()} `
+        + `(${Math.ceil((sleep.until - Date.now()) / MINUTE)} min left)`);
+      this.sleepStep(sleep).catch((err) => this.derror('Resuming sleep failed:', err.message));
+    } else {
+      // The sleep ended while the app wasn't running; finish it.
+      this.dlog(`Sleep ended at ${new Date(sleep.until).toISOString()} while the app was not running, returning to automatic`);
+      this.finishSleep().catch((err) => this.derror('Finishing sleep failed:', err.message));
+    }
+  }
+
+  async sleepStep(sleep) {
+    this.sleepTimer = null;
+    const remaining = Math.ceil((sleep.until - Date.now()) / MINUTE);
+    if (remaining <= 0) {
+      await this.finishSleep();
+      return;
+    }
+
+    const chunk = Math.min(SLEEP_CHUNK_MINUTES, remaining);
+    try {
+      await this.api.setManual(sleep.speed, chunk);
+      this.dlog(`Sleep chunk sent: ${sleep.speed}% for ${chunk} min (${remaining} min left)`);
+      this.refreshSoon();
+    } catch (err) {
+      this.derror(`Sleep chunk failed, retrying in 1 minute: ${err.message}`);
+      this.sleepTimer = this.homey.setTimeout(() => this.sleepStep(sleep).catch((e) => this.derror('Sleep step failed:', e.message)), MINUTE);
+      return;
+    }
+
+    // Last chunk: return to automatic at the end. Otherwise re-send one minute
+    // before the current timer runs out so there is no gap.
+    const delay = remaining <= SLEEP_CHUNK_MINUTES
+      ? sleep.until - Date.now()
+      : (chunk - 1) * MINUTE;
+    const next = Math.max(delay, 1000);
+    this.dlog(`Sleep: next step (${remaining <= SLEEP_CHUNK_MINUTES ? 'back to automatic' : 're-send'}) at ${new Date(Date.now() + next).toISOString()}`);
+    this.sleepTimer = this.homey.setTimeout(() => this.sleepStep(sleep).catch((e) => this.derror('Sleep step failed:', e.message)), next);
+  }
+
+  async finishSleep() {
+    this.sleepTimer = null;
+    await this.unsetStoreValue('sleep');
+    try {
+      await this.api.setAutomatic();
+      this.dlog('Sleep finished, back to automatic');
+      this.refreshSoon();
+    } catch (err) {
+      this.derror(`Could not return to automatic after sleep: ${err.message}`);
+    }
+  }
+
+  cancelSleep(reason) {
+    if (this.sleepTimer) {
+      this.homey.clearTimeout(this.sleepTimer);
+      this.sleepTimer = null;
+      this.dlog(`Running sleep cancelled by: ${reason}`);
+    }
+    if (this.getStoreValue('sleep')) this.unsetStoreValue('sleep').catch((err) => this.derror('Clearing sleep failed:', err.message));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Lifecycle
+  // ---------------------------------------------------------------------------
+
+  async onSettings({ oldSettings, newSettings, changedKeys }) {
+    const describe = (k, v) => (k === 'api_key' ? maskKey(v) : JSON.stringify(v));
+    this.dlog(`Settings changed: ${changedKeys.map((k) => `${k}: ${describe(k, oldSettings[k])} -> ${describe(k, newSettings[k])}`).join(', ')}`);
+    if (changedKeys.includes('ip') || changedKeys.includes('api_key')) {
+      const api = new FluxApi(newSettings.ip, newSettings.api_key, { log: (...args) => this.dlog(...args), verbose: true });
+      try {
+        await api.getVentilation();
+        this.dlog('New connection settings work');
+      } catch (err) {
+        this.derror(`New connection settings rejected: ${err.message}`);
+        if (err.statusCode === 401 || err.statusCode === 403) {
+          throw new Error(this.homey.__('flux.pair.invalid_key'));
+        }
+        throw new Error(`${this.homey.__('flux.pair.connection_error')}: ${err.message}`);
+      }
+      this.api = new FluxApi(newSettings.ip, newSettings.api_key, { log: (...args) => this.dlog(...args) });
+      this.lastRaw = {};
+      this.failures = 0;
+      this.homey.setTimeout(() => this.poll(), 500);
+    }
+    if (changedKeys.includes('poll_interval')) {
+      this.homey.setTimeout(() => this.schedulePolling(), 0);
+    }
+  }
+
+  stopTimers() {
+    if (this.pollTimer) this.homey.clearInterval(this.pollTimer);
+    if (this.sleepTimer) this.homey.clearTimeout(this.sleepTimer);
+    if (this.refreshTimer) this.homey.clearTimeout(this.refreshTimer);
+    this.pollTimer = null;
+    this.sleepTimer = null;
+    this.refreshTimer = null;
+  }
+
+  async onUninit() {
+    // Keep the stored sleep sequence so it resumes after a restart.
+    this.dlog(`Stopping (app shutdown/restart)${this.isSleepRunning() ? ', sleep will resume on start' : ''}`);
+    this.stopTimers();
+  }
+
+  async onDeleted() {
+    this.stopTimers();
+    this.dlog('Device deleted');
+  }
+
+}
+
+module.exports = RensonFluxDevice;

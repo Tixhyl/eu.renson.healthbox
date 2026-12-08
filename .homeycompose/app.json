@@ -4,14 +4,18 @@
   "compatibility": ">=5.0.0",
   "sdk": 3,
   "brandColor": "#00275b",
-  "platforms": ["local"],
+  "platforms": [
+    "local"
+  ],
   "name": {
     "en": "Renson®"
   },
   "description": {
     "en": "Creating healthy spaces"
   },
-  "category": ["climate"],
+  "category": [
+    "climate"
+  ],
   "tags": {
     "en": [
       "renson",
@@ -19,7 +23,9 @@
       "healthbox 3.0",
       "healthbox 3",
       "ventilation",
-      "fan"
+      "fan",
+      "flux",
+      "renson flux"
     ],
     "nl": [
       "renson",
@@ -27,7 +33,9 @@
       "healthbox 3.0",
       "healthbox 3",
       "ventilatie",
-      "fan"
+      "fan",
+      "flux",
+      "renson flux"
     ]
   },
   "permissions": [],

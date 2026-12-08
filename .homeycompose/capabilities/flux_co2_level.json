@@ -1,0 +1,8 @@
+{
+  "type": "string",
+  "title": { "en": "CO2 level", "nl": "CO2 niveau" },
+  "getable": true,
+  "setable": false,
+  "uiComponent": "sensor",
+  "icon": "/assets/airquality.svg"
+}

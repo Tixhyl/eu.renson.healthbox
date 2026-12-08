@@ -1,0 +1,8 @@
+{
+  "type": "string",
+  "title": { "en": "Active mode", "nl": "Actieve modus" },
+  "getable": true,
+  "setable": false,
+  "uiComponent": "sensor",
+  "icon": "/assets/time.svg"
+}

@@ -80,5 +80,55 @@
       "volatile_organic_compounds": "VOC",
       "air_quality_index": "Luchtkwaliteit"
     }
+  },
+  "flux": {
+    "pair": {
+      "title": "Verbind uw Renson Flux",
+      "intro": "Kies een gevonden toestel of geef het IP-adres in, en geef daarna de API-sleutel in (de authenticatiecode op het garantiedocument dat bij het toestel geleverd werd).",
+      "searching": "Zoeken naar Renson Flux toestellen op uw netwerk...",
+      "found": "Gevonden op uw netwerk:",
+      "none_found": "Geen toestel automatisch gevonden. Geef het IP-adres manueel in.",
+      "ip": "IP-adres",
+      "api_key": "API-sleutel",
+      "api_key_hint": "Staat op het garantiedocument van uw Renson Flux. Vereist Flux firmware 2.6.5 of nieuwer.",
+      "connect": "Verbinden",
+      "invalid_ip": "Geef een geldig IPv4-adres in",
+      "missing_key": "Geef de API-sleutel in",
+      "invalid_key": "Het toestel weigerde de API-sleutel",
+      "connection_error": "Kan geen verbinding maken met de Renson Flux",
+      "step_select": "Kies hieronder je Flux (automatisch gevonden), of vul het IP-adres in.",
+      "step_key": "Vul de API-sleutel in.",
+      "step_connect": "Druk op Verbinden. Het toestel wordt dan toegevoegd.",
+      "need_ip": "Kies een toestel of vul het IP-adres in.",
+      "need_key": "Vul de API-sleutel in om verder te gaan.",
+      "connect_first": "De Flux is nog niet verbonden. Ga terug, vul de API-sleutel in en druk op Verbinden."
+    },
+    "mode": {
+      "automatic": "Automatisch",
+      "manual": "Manueel",
+      "unknown": "Onbekend"
+    },
+    "errors": {
+      "unreachable": "Kan deze Renson Flux niet bereiken",
+      "invalid_key": "De API-sleutel werd geweigerd, herstel het toestel om een nieuwe in te geven"
+    },
+    "level": {
+      "low": "Laag",
+      "very_low": "Zeer laag",
+      "medium": "Gemiddeld",
+      "moderate": "Matig",
+      "normal": "Normaal",
+      "high": "Hoog",
+      "very_high": "Zeer hoog",
+      "good": "Goed",
+      "fair": "Redelijk",
+      "bad": "Slecht",
+      "poor": "Slecht",
+      "excellent": "Uitstekend"
+    },
+    "preset": {
+      "minimum": "minimum",
+      "maximum": "maximum"
+    }
   }
 }
