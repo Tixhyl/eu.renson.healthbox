@@ -76,5 +76,9 @@
   },
   "1.6.2": {
     "en": "flux bug fixes"
+  },
+  "1.7.0": {
+    "en": "Healthbox: IP address and API key are now in the device settings (moved automatically), the Healthbox is found again when its IP address changes, more reliable updates and new room boost flow cards.",
+    "nl": "Healthbox: IP-adres en API-sleutel staan nu in de toestelinstellingen (automatisch overgezet), de Healthbox wordt teruggevonden als zijn IP-adres verandert, betrouwbaardere updates en nieuwe boost-flowkaarten per kamer."
   }
 }

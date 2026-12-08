@@ -21,27 +21,26 @@
         "large": "{{driverAssetsPath}}/images/large.png",
         "xlarge": "{{driverAssetsPath}}/images/xlarge.png"
     },
-    "pair": [{
-            "id": "list_healthboxes",
-            "template": "list_devices",
-            "options": {
-                "singular": true
-            },
-            "navigation": {
-                "next": "list_rooms"
-            }
+    "pair": [
+        {
+            "id": "connect"
         },
         {
-            "id": "list_rooms",
+            "id": "list_devices",
             "template": "list_devices",
             "navigation": {
-                "next": "add_devices",
-                "prev": "list_healthboxes"
+                "prev": "connect",
+                "next": "add_devices"
             }
         },
         {
             "id": "add_devices",
             "template": "add_devices"
+        }
+    ],
+    "repair": [
+        {
+            "id": "check"
         }
     ]
 }

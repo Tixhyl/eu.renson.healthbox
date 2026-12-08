@@ -2,15 +2,13 @@
 
 const Homey = require('homey');
 
-class MyApp extends Homey.App {
+class RensonApp extends Homey.App {
 
-  /**
-   * onInit is called when the app is initialized.
-   */
   async onInit() {
-    this.log('MyApp has been initialized');
+    // The version tells which build (and so which branch) a diagnostics report comes from.
+    this.log(`Renson app v${this.homey.manifest.version} started (Homey ${this.homey.version})`);
   }
 
 }
 
-module.exports = MyApp;
+module.exports = RensonApp;

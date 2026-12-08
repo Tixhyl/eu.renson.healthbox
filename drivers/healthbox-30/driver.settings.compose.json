@@ -1,0 +1,92 @@
+[
+  {
+    "type": "group",
+    "label": {
+      "en": "Healthbox connection",
+      "nl": "Healthbox-verbinding"
+    },
+    "children": [
+      {
+        "id": "ip",
+        "type": "text",
+        "label": {
+          "en": "IP address",
+          "nl": "IP-adres"
+        },
+        "value": "",
+        "hint": {
+          "en": "Shared by the Healthbox and all its rooms: a change here is copied to all of them. Found automatically when the Healthbox gets a new address.",
+          "nl": "Gedeeld door de Healthbox en al zijn kamers: een wijziging hier wordt naar allemaal gekopieerd. Wordt automatisch gevonden als de Healthbox een nieuw adres krijgt."
+        }
+      },
+      {
+        "id": "api_key",
+        "type": "password",
+        "label": {
+          "en": "API key",
+          "nl": "API-sleutel"
+        },
+        "value": "",
+        "hint": {
+          "en": "Optional. Unlocks the room sensors (temperature, humidity, CO2, VOC). Request it from Renson for your Healthbox. Shared by all devices of this Healthbox.",
+          "nl": "Optioneel. Geeft toegang tot de kamersensoren (temperatuur, vochtigheid, CO2, VOC). Vraag hem aan bij Renson voor je Healthbox. Gedeeld door alle toestellen van deze Healthbox."
+        }
+      },
+      {
+        "id": "auto_ip",
+        "type": "checkbox",
+        "label": {
+          "en": "Find a new IP address automatically",
+          "nl": "Nieuw IP-adres automatisch zoeken"
+        },
+        "value": true,
+        "hint": {
+          "en": "When the Healthbox stops answering, Homey searches the network for it (by its warranty number) and updates the IP address.",
+          "nl": "Als de Healthbox niet meer antwoordt, zoekt Homey hem op het netwerk (via zijn garantienummer) en past het IP-adres aan."
+        }
+      },
+      {
+        "id": "poll_interval",
+        "type": "number",
+        "label": {
+          "en": "Update interval",
+          "nl": "Update-interval"
+        },
+        "value": 10,
+        "min": 5,
+        "max": 3600,
+        "units": {
+          "en": "seconds",
+          "nl": "seconden"
+        }
+      }
+    ]
+  },
+  {
+    "type": "group",
+    "label": {
+      "en": "Healthbox information",
+      "nl": "Healthbox-informatie"
+    },
+    "children": [
+      {
+        "id": "healthbox_id",
+        "type": "label",
+        "label": {
+          "en": "Warranty number",
+          "nl": "Garantienummer"
+        },
+        "value": ""
+      },
+      {
+        "id": "firmware",
+        "type": "label",
+        "label": {
+          "en": "Firmware",
+          "nl": "Firmware"
+        },
+        "value": ""
+      }
+    ]
+  }
+]

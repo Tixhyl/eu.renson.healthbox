@@ -9,8 +9,77 @@
       "connection_error": "Connection not possible"
     }
   },
-  "settings": {
-    "title": "Renson Settings"
+  "healthbox": {
+    "pair": {
+      "title": "Connect your Healthbox 3.0",
+      "intro": "Homey searches your network for Healthboxes. Pick yours, or type its IP address. After Connect you choose the rooms to add.",
+      "searching": "Searching for Healthboxes on your network...",
+      "found": "Found on your network:",
+      "none_found": "No Healthbox found automatically. Enter its IP address (see your router or the Renson app).",
+      "ip": "IP address",
+      "api_key": "API key (optional)",
+      "api_key_hint": "Unlocks the room sensors (temperature, humidity, CO2, VOC). Without a key the ventilation and boost still work. Leave empty to keep the key of a Healthbox that is already added.",
+      "connect": "Connect",
+      "need_ip": "Select a Healthbox or enter its IP address.",
+      "invalid_ip": "Please enter a valid IP address",
+      "connection_error": "No Healthbox answers at __ip__",
+      "not_a_healthbox": "The device at __ip__ does not answer like a Healthbox 3.0",
+      "no_id": "The Healthbox did not report its warranty number. Try again, or pick it from the discovered list.",
+      "invalid_key": "The Healthbox did not accept the API key",
+      "connect_first": "The Healthbox is not connected yet. Go back and press Connect."
+    },
+    "errors": {
+      "unreachable": "Cannot reach the Healthbox at __ip__",
+      "no_ip": "No IP address set for this Healthbox. Enter it in the device settings.",
+      "room_missing": "This room is no longer reported by the Healthbox",
+      "room_not_found": "The room in this flow card no longer exists in Homey",
+      "command_failed": "The Healthbox at __ip__ did not accept the command",
+      "invalid_ip": "Please enter a valid IP address",
+      "other_healthbox": "__ip__ belongs to another Healthbox",
+      "key_invalid": "The Healthbox does not accept the API key: the room sensors are not updated. Check the key in the device settings."
+    },
+    "settings": {
+      "saved_unreachable": "Saved, but no Healthbox answers at __ip__ right now."
+    },
+    "repair": {
+      "title": "Check the connection",
+      "intro": "Test the IP address and API key of this Healthbox. When the Healthbox does not answer, Homey searches the network for it. Save applies the address and key to the Healthbox and all its rooms.",
+      "key_hint": "Testing a new key sends it to the Healthbox. If it is refused, the previous key is put back.",
+      "test": "Test",
+      "save": "Test and save",
+      "testing": "Testing... this can take a few seconds when Homey has to search the network.",
+      "saved": "Saved for the Healthbox and all its rooms.",
+      "not_saved": "Not saved: fix the problems marked with a cross first.",
+      "status_ok": "Connected to __ip__ (last update __time__).",
+      "status_fail": "Not connected to __ip__: __error__",
+      "invalid_ip": "This is not a valid IP address.",
+      "reach_ok": "The Healthbox answers at __ip__ (__ms__ ms).",
+      "reach_fail": "No answer at __ip__ (__reason__).",
+      "search_fail": "The Healthbox was not found on the network either. Check that it is powered and connected, and look up its address in your router.",
+      "search_found": "This Healthbox was found at __ip__. Press \"Test and save\" to use that address.",
+      "other_healthbox": "__ip__ is another Healthbox (warranty number __id__).",
+      "same_id": "It is this Healthbox (warranty number __id__).",
+      "identity_unknown": "Could not confirm that it is the same Healthbox (it does not report its warranty number).",
+      "key_none": "No API key: ventilation and boost work, the room sensors (temperature, humidity, CO2, VOC) do not.",
+      "key_ok": "The Healthbox accepts the API key.",
+      "key_fail": "The Healthbox does not accept this API key.",
+      "key_error": "The API key could not be checked right now.",
+      "rooms": "__rooms__ rooms, __sensors__ with sensor values.",
+      "fan_ok": "Ventilation unit answers (__rpm__ rpm).",
+      "fan_fail": "The ventilation unit values could not be read."
+    },
+    "profile": {
+      "eco": "Eco",
+      "health": "Health",
+      "intensive": "Intensive"
+    },
+    "pollutant": {
+      "none": "None",
+      "co2": "CO2",
+      "relative_humidity": "Humidity",
+      "volatile_organic_compounds": "VOC",
+      "air_quality_index": "Air quality"
+    }
   },
   "flux": {
     "pair": {

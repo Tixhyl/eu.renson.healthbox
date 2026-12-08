@@ -9,6 +9,78 @@
       "connection_error": "Verbinding mislukt"
     }
   },
+  "healthbox": {
+    "pair": {
+      "title": "Verbind je Healthbox 3.0",
+      "intro": "Homey zoekt Healthboxen op je netwerk. Kies de jouwe of typ het IP-adres. Na Verbinden kies je de kamers die je wil toevoegen.",
+      "searching": "Zoeken naar Healthboxen op je netwerk...",
+      "found": "Gevonden op je netwerk:",
+      "none_found": "Geen Healthbox automatisch gevonden. Vul het IP-adres in (zie je router of de Renson-app).",
+      "ip": "IP-adres",
+      "api_key": "API-sleutel (optioneel)",
+      "api_key_hint": "Geeft toegang tot de kamersensoren (temperatuur, vochtigheid, CO2, VOC). Zonder sleutel werken ventilatie en boost gewoon. Laat leeg om de sleutel van een reeds toegevoegde Healthbox te behouden.",
+      "connect": "Verbinden",
+      "need_ip": "Kies een Healthbox of vul het IP-adres in.",
+      "invalid_ip": "Vul een geldig IP-adres in",
+      "connection_error": "Geen Healthbox bereikbaar op __ip__",
+      "not_a_healthbox": "Het toestel op __ip__ antwoordt niet als een Healthbox 3.0",
+      "no_id": "De Healthbox gaf zijn garantienummer niet door. Probeer opnieuw, of kies hem uit de gevonden lijst.",
+      "invalid_key": "De Healthbox aanvaardt de API-sleutel niet",
+      "connect_first": "De Healthbox is nog niet verbonden. Ga terug en druk op Verbinden."
+    },
+    "errors": {
+      "unreachable": "Healthbox niet bereikbaar op __ip__",
+      "no_ip": "Geen IP-adres ingesteld voor deze Healthbox. Vul het in bij de toestelinstellingen.",
+      "room_missing": "Deze kamer wordt niet meer gemeld door de Healthbox",
+      "room_not_found": "De kamer in deze flowkaart bestaat niet meer in Homey",
+      "command_failed": "De Healthbox op __ip__ aanvaardde het commando niet",
+      "invalid_ip": "Vul een geldig IP-adres in",
+      "other_healthbox": "__ip__ hoort bij een andere Healthbox",
+      "key_invalid": "De Healthbox aanvaardt de API-sleutel niet: de kamersensoren worden niet bijgewerkt. Controleer de sleutel in de toestelinstellingen."
+    },
+    "settings": {
+      "saved_unreachable": "Opgeslagen, maar er antwoordt nu geen Healthbox op __ip__."
+    },
+    "repair": {
+      "title": "Verbinding controleren",
+      "intro": "Test het IP-adres en de API-sleutel van deze Healthbox. Als de Healthbox niet antwoordt, zoekt Homey hem op het netwerk. Opslaan zet het adres en de sleutel op de Healthbox en al zijn kamers.",
+      "key_hint": "Een nieuwe sleutel testen stuurt hem naar de Healthbox. Wordt hij geweigerd, dan wordt de vorige sleutel teruggezet.",
+      "test": "Testen",
+      "save": "Testen en opslaan",
+      "testing": "Bezig met testen... dit kan enkele seconden duren als Homey het netwerk moet doorzoeken.",
+      "saved": "Opgeslagen voor de Healthbox en al zijn kamers.",
+      "not_saved": "Niet opgeslagen: los eerst de problemen met een kruisje op.",
+      "status_ok": "Verbonden met __ip__ (laatste update __time__).",
+      "status_fail": "Niet verbonden met __ip__: __error__",
+      "invalid_ip": "Dit is geen geldig IP-adres.",
+      "reach_ok": "De Healthbox antwoordt op __ip__ (__ms__ ms).",
+      "reach_fail": "Geen antwoord op __ip__ (__reason__).",
+      "search_fail": "De Healthbox werd ook niet op het netwerk gevonden. Controleer of hij aan staat en verbonden is, en zoek zijn adres op in je router.",
+      "search_found": "Deze Healthbox werd gevonden op __ip__. Druk op \"Testen en opslaan\" om dat adres te gebruiken.",
+      "other_healthbox": "__ip__ is een andere Healthbox (garantienummer __id__).",
+      "same_id": "Het is deze Healthbox (garantienummer __id__).",
+      "identity_unknown": "Niet zeker dat het dezelfde Healthbox is (hij geeft zijn garantienummer niet door).",
+      "key_none": "Geen API-sleutel: ventilatie en boost werken, de kamersensoren (temperatuur, vochtigheid, CO2, VOC) niet.",
+      "key_ok": "De Healthbox aanvaardt de API-sleutel.",
+      "key_fail": "De Healthbox aanvaardt deze API-sleutel niet.",
+      "key_error": "De API-sleutel kon nu niet gecontroleerd worden.",
+      "rooms": "__rooms__ kamers, __sensors__ met sensorwaarden.",
+      "fan_ok": "Ventilatie-unit antwoordt (__rpm__ rpm).",
+      "fan_fail": "De waarden van de ventilatie-unit konden niet gelezen worden."
+    },
+    "profile": {
+      "eco": "Eco",
+      "health": "Health",
+      "intensive": "Intensief"
+    },
+    "pollutant": {
+      "none": "Geen",
+      "co2": "CO2",
+      "relative_humidity": "Vochtigheid",
+      "volatile_organic_compounds": "VOC",
+      "air_quality_index": "Luchtkwaliteit"
+    }
+  },
   "flux": {
     "pair": {
       "title": "Verbind uw Renson Flux",

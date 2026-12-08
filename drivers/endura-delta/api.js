@@ -1,6 +1,22 @@
-const fetch = require('node-fetch');
 const util = require('util');
 const http = require('http');
+
+/**
+ * GET with Node's own http module (node-fetch used ~13 MB of memory for this).
+ * Resolves with the response text for any HTTP status, as node-fetch did.
+ */
+function httpGet(url, timeout = 20000) {
+    return new Promise((resolve, reject) => {
+        const req = http.get(url, (res) => {
+            const chunks = [];
+            res.on('data', (chunk) => chunks.push(chunk));
+            res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+            res.on('error', reject);
+        });
+        req.setTimeout(timeout, () => req.destroy(new Error(`GET ${url} timed out after ${timeout}ms`)));
+        req.on('error', reject);
+    });
+}
 
 const { URLSearchParams } = require('url');
 
@@ -13,8 +29,7 @@ class EnduraApi {
             const url = `http://${this.ip}/JSON/ModifiedItems?wsn=150324488709`;
             console.log(url)
 
-            const response = await fetch(url);
-            const data = await response;
+            await httpGet(url);
             return true
         } catch (error) {
             throw error;
@@ -26,8 +41,7 @@ class EnduraApi {
             const url = `http://${this.ip}/JSON/ModifiedItems?wsn=150324488709`;
             console.log(url)
 
-            const response = await fetch(url);
-            const data = await response.json();
+            const data = JSON.parse(await httpGet(url));
             return data;
         } catch (error) {
             throw error;

@@ -1,7 +1,7 @@
 {
   "_comment": "This file is generated. Please edit .homeycompose/app.json instead.",
   "id": "eu.renson.healthbox",
-  "version": "1.6.2",
+  "version": "1.7.0",
   "compatibility": ">=5.0.0",
   "sdk": 3,
   "brandColor": "#00275b",
@@ -177,6 +177,42 @@
             "type": "device",
             "name": "device",
             "filter": "driver_id=healthbox-30&class=fan"
+          }
+        ]
+      },
+      {
+        "id": "room_boost_started",
+        "title": {
+          "en": "Boost started",
+          "nl": "Boost gestart"
+        },
+        "hint": {
+          "en": "The boost of this room was turned on (from Homey, the Renson app or a switch).",
+          "nl": "De boost van deze kamer werd aangezet (via Homey, de Renson-app of een schakelaar)."
+        },
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=healthbox-30&class=other"
+          }
+        ]
+      },
+      {
+        "id": "room_boost_stopped",
+        "title": {
+          "en": "Boost stopped",
+          "nl": "Boost gestopt"
+        },
+        "hint": {
+          "en": "The boost of this room ended or was turned off.",
+          "nl": "De boost van deze kamer is afgelopen of werd uitgezet."
+        },
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=healthbox-30&class=other"
           }
         ]
       },
@@ -738,6 +774,65 @@
         ]
       },
       {
+        "id": "room_boost_start",
+        "title": {
+          "en": "Boost this room",
+          "nl": "Boost deze kamer"
+        },
+        "titleFormatted": {
+          "en": "Boost to [[level]] for [[minutes]] minutes",
+          "nl": "Boost naar [[level]] voor [[minutes]] minuten"
+        },
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=healthbox-30&class=other"
+          },
+          {
+            "type": "range",
+            "name": "level",
+            "min": 0,
+            "max": 200,
+            "step": 1,
+            "label": "%",
+            "labelDecimals": 0,
+            "title": {
+              "en": "Flow rate",
+              "nl": "Debiet"
+            }
+          },
+          {
+            "type": "number",
+            "name": "minutes",
+            "min": 1,
+            "max": 1440,
+            "step": 1,
+            "placeholder": {
+              "en": "15"
+            },
+            "title": {
+              "en": "Minutes",
+              "nl": "Minuten"
+            }
+          }
+        ]
+      },
+      {
+        "id": "room_boost_stop",
+        "title": {
+          "en": "Stop the boost of this room",
+          "nl": "Stop de boost van deze kamer"
+        },
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=healthbox-30&class=other"
+          }
+        ]
+      },
+      {
         "id": "flux_set_boost",
         "title": {
           "en": "Set fan speed (boost) for a while",
@@ -891,6 +986,20 @@
       }
     ],
     "conditions": [
+      {
+        "id": "room_boost_active",
+        "title": {
+          "en": "Boost is !{{|not}} active",
+          "nl": "Boost is !{{|niet}} actief"
+        },
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=healthbox-30&class=other"
+          }
+        ]
+      },
       {
         "id": "flux_is_automatic",
         "title": {
@@ -1131,21 +1240,14 @@
       },
       "pair": [
         {
-          "id": "list_healthboxes",
-          "template": "list_devices",
-          "options": {
-            "singular": true
-          },
-          "navigation": {
-            "next": "list_rooms"
-          }
+          "id": "connect"
         },
         {
-          "id": "list_rooms",
+          "id": "list_devices",
           "template": "list_devices",
           "navigation": {
-            "next": "add_devices",
-            "prev": "list_healthboxes"
+            "prev": "connect",
+            "next": "add_devices"
           }
         },
         {
@@ -1153,7 +1255,104 @@
           "template": "add_devices"
         }
       ],
-      "id": "healthbox-30"
+      "repair": [
+        {
+          "id": "check"
+        }
+      ],
+      "id": "healthbox-30",
+      "settings": [
+        {
+          "type": "group",
+          "label": {
+            "en": "Healthbox connection",
+            "nl": "Healthbox-verbinding"
+          },
+          "children": [
+            {
+              "id": "ip",
+              "type": "text",
+              "label": {
+                "en": "IP address",
+                "nl": "IP-adres"
+              },
+              "value": "",
+              "hint": {
+                "en": "Shared by the Healthbox and all its rooms: a change here is copied to all of them. Found automatically when the Healthbox gets a new address.",
+                "nl": "Gedeeld door de Healthbox en al zijn kamers: een wijziging hier wordt naar allemaal gekopieerd. Wordt automatisch gevonden als de Healthbox een nieuw adres krijgt."
+              }
+            },
+            {
+              "id": "api_key",
+              "type": "password",
+              "label": {
+                "en": "API key",
+                "nl": "API-sleutel"
+              },
+              "value": "",
+              "hint": {
+                "en": "Optional. Unlocks the room sensors (temperature, humidity, CO2, VOC). Request it from Renson for your Healthbox. Shared by all devices of this Healthbox.",
+                "nl": "Optioneel. Geeft toegang tot de kamersensoren (temperatuur, vochtigheid, CO2, VOC). Vraag hem aan bij Renson voor je Healthbox. Gedeeld door alle toestellen van deze Healthbox."
+              }
+            },
+            {
+              "id": "auto_ip",
+              "type": "checkbox",
+              "label": {
+                "en": "Find a new IP address automatically",
+                "nl": "Nieuw IP-adres automatisch zoeken"
+              },
+              "value": true,
+              "hint": {
+                "en": "When the Healthbox stops answering, Homey searches the network for it (by its warranty number) and updates the IP address.",
+                "nl": "Als de Healthbox niet meer antwoordt, zoekt Homey hem op het netwerk (via zijn garantienummer) en past het IP-adres aan."
+              }
+            },
+            {
+              "id": "poll_interval",
+              "type": "number",
+              "label": {
+                "en": "Update interval",
+                "nl": "Update-interval"
+              },
+              "value": 10,
+              "min": 5,
+              "max": 3600,
+              "units": {
+                "en": "seconds",
+                "nl": "seconden"
+              }
+            }
+          ]
+        },
+        {
+          "type": "group",
+          "label": {
+            "en": "Healthbox information",
+            "nl": "Healthbox-informatie"
+          },
+          "children": [
+            {
+              "id": "healthbox_id",
+              "type": "label",
+              "label": {
+                "en": "Warranty number",
+                "nl": "Garantienummer"
+              },
+              "value": ""
+            },
+            {
+              "id": "firmware",
+              "type": "label",
+              "label": {
+                "en": "Firmware",
+                "nl": "Firmware"
+              },
+              "value": ""
+            }
+          ]
+        }
+      ]
     },
     {
       "name": {
@@ -1391,6 +1590,35 @@
       },
       "icon": "./assets/bypass.svg"
     },
+    "error_count": {
+      "type": "number",
+      "title": {
+        "en": "Errors",
+        "nl": "Fouten"
+      },
+      "uiComponent": "sensor",
+      "getable": true,
+      "setable": false,
+      "decimals": 0,
+      "insights": true,
+      "icon": "/assets/airquality.svg"
+    },
+    "fan_pressure": {
+      "type": "number",
+      "title": {
+        "en": "Fan pressure",
+        "nl": "Ventilatordruk"
+      },
+      "uiComponent": "sensor",
+      "getable": true,
+      "setable": false,
+      "units": {
+        "en": "Pa"
+      },
+      "decimals": 1,
+      "insights": true,
+      "icon": "/assets/rpm.svg"
+    },
     "filter_days": {
       "type": "number",
       "title": {
@@ -1570,6 +1798,17 @@
       "setable": true,
       "uiComponent": "slider"
     },
+    "main_pollutant": {
+      "type": "string",
+      "title": {
+        "en": "Main pollutant",
+        "nl": "Belangrijkste vervuiler"
+      },
+      "uiComponent": "sensor",
+      "getable": true,
+      "setable": false,
+      "icon": "/assets/airquality.svg"
+    },
     "measure_airqualityindex": {
       "type": "number",
       "title": {
@@ -1625,7 +1864,7 @@
       "getable": true,
       "setable": false,
       "units": {
-        "en": ""
+        "en": "ppm"
       },
       "insights": true,
       "icon": "/assets/airquality.svg"
@@ -1720,6 +1959,33 @@
       "getable": true,
       "setable": true,
       "uiComponent": "picker"
+    },
+    "ventilation_profile": {
+      "type": "string",
+      "title": {
+        "en": "Ventilation profile",
+        "nl": "Ventilatieprofiel"
+      },
+      "uiComponent": "sensor",
+      "getable": true,
+      "setable": false,
+      "icon": "/assets/airquality.svg"
+    },
+    "ventilation_rate": {
+      "type": "number",
+      "title": {
+        "en": "Ventilation rate",
+        "nl": "Ventilatiegraad"
+      },
+      "uiComponent": "sensor",
+      "getable": true,
+      "setable": false,
+      "units": {
+        "en": "%"
+      },
+      "decimals": 0,
+      "insights": true,
+      "icon": "/assets/flowrate.svg"
     }
   }
 }

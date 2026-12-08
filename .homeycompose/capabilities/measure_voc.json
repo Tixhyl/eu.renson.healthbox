@@ -8,7 +8,7 @@
     "getable": true,
     "setable": false,
     "units": {
-        "en": ""
+        "en": "ppm"
     },
     "insights": true,
     "icon": "/assets/airquality.svg"

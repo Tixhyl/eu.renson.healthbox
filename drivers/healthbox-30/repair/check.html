@@ -1,0 +1,123 @@
+<style>
+  .hb-wrapper { display: flex; flex-direction: column; gap: 12px; }
+  .hb-status { padding: 8px 10px; border-radius: 6px; font-size: 0.9em; background: rgba(0, 0, 0, 0.05); }
+  .hb-status.ok { background: rgba(46, 160, 67, 0.12); }
+  .hb-status.fail { background: rgba(218, 54, 51, 0.12); }
+  .hb-hint { font-size: 0.85em; opacity: 0.7; }
+  .hb-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 0.9em; }
+  .hb-steps li::before { display: inline-block; width: 1.4em; font-weight: bold; }
+  .hb-steps li.ok::before { content: '\2713'; color: #2ea043; }
+  .hb-steps li.warn::before { content: '!'; color: #d29922; }
+  .hb-steps li.fail::before { content: '\2717'; color: #da3633; }
+  .hb-buttons { display: flex; flex-direction: column; gap: 8px; }
+</style>
+
+<div class="hb-wrapper">
+  <div class="hb-status" id="status"></div>
+  <p class="hb-hint" data-i18n="healthbox.repair.intro"></p>
+
+  <fieldset class="homey-form-fieldset">
+    <div class="homey-form-group">
+      <label class="homey-form-label" for="ip" data-i18n="healthbox.pair.ip"></label>
+      <input class="homey-form-input" id="ip" type="text" autocomplete="off" />
+    </div>
+    <div class="homey-form-group">
+      <label class="homey-form-label" for="apiKey" data-i18n="healthbox.pair.api_key"></label>
+      <input class="homey-form-input" id="apiKey" type="password" autocomplete="off" />
+      <p class="hb-hint" data-i18n="healthbox.repair.key_hint"></p>
+    </div>
+  </fieldset>
+
+  <ul class="hb-steps" id="steps"></ul>
+
+  <div class="hb-buttons">
+    <button class="homey-button-secondary-full" id="test" data-i18n="healthbox.repair.test"></button>
+    <button class="homey-button-primary-full" id="save" data-i18n="healthbox.repair.save"></button>
+  </div>
+</div>
+
+<script type="application/javascript">
+  (function () {
+    var ipInput = document.getElementById('ip');
+    var keyInput = document.getElementById('apiKey');
+    var testButton = document.getElementById('test');
+    var saveButton = document.getElementById('save');
+    var statusBox = document.getElementById('status');
+    var stepsList = document.getElementById('steps');
+    var busy = false;
+
+    function uiLog(message) {
+      Homey.emit('uiLog', message).catch(function () { /* logging is best effort */ });
+    }
+
+    function setBusy(value, button) {
+      busy = value;
+      testButton.disabled = value;
+      saveButton.disabled = value;
+      if (button) button.classList.toggle('is-loading', value);
+    }
+
+    function showSteps(result) {
+      stepsList.innerHTML = '';
+      (result.steps || []).forEach(function (step) {
+        var li = document.createElement('li');
+        li.className = step.state;
+        li.textContent = step.text;
+        stepsList.appendChild(li);
+      });
+      // The Healthbox was found at another address: offer that one.
+      if (result.ip && result.ip !== ipInput.value.trim()) ipInput.value = result.ip;
+    }
+
+    function showStatus(status) {
+      if (status.connected) {
+        statusBox.className = 'hb-status ok';
+        statusBox.textContent = Homey.__('healthbox.repair.status_ok')
+          .replace('__ip__', status.ip)
+          .replace('__time__', new Date(status.lastSuccessAt).toLocaleTimeString());
+      } else {
+        statusBox.className = 'hb-status fail';
+        statusBox.textContent = Homey.__('healthbox.repair.status_fail')
+          .replace('__ip__', status.ip || '-')
+          .replace('__error__', status.lastError || '-');
+      }
+    }
+
+    function run(action, button) {
+      if (busy) return;
+      setBusy(true, button);
+      stepsList.innerHTML = '<li>' + Homey.__('healthbox.repair.testing') + '</li>';
+      uiLog(action + ' pressed (ip ' + ipInput.value.trim() + ', key length ' + keyInput.value.trim().length + ')');
+      Homey.emit(action, { ip: ipInput.value, apiKey: keyInput.value })
+        .then(function (result) {
+          showSteps(result);
+          uiLog(action + ' finished');
+          if (action === 'save') {
+            Homey.alert(Homey.__('healthbox.repair.saved'), 'info', function () { Homey.done(); });
+          }
+        })
+        .catch(function (err) {
+          var message = err && err.message ? err.message : String(err);
+          uiLog(action + ' error shown: ' + message);
+          Homey.alert(message, 'error');
+        })
+        .finally(function () {
+          setBusy(false, button);
+        });
+    }
+
+    Homey.setTitle(Homey.__('healthbox.repair.title'));
+    uiLog('repair screen opened');
+
+    Homey.emit('status').then(function (status) {
+      ipInput.value = status.ip || '';
+      keyInput.value = status.apiKey || '';
+      showStatus(status);
+    }).catch(function (err) {
+      statusBox.textContent = err && err.message ? err.message : String(err);
+    });
+
+    testButton.addEventListener('click', function () { run('test', testButton); });
+    saveButton.addEventListener('click', function () { run('save', saveButton); });
+  })();
+</script>
