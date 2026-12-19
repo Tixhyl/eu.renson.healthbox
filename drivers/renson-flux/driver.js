@@ -58,6 +58,8 @@ class RensonFluxDriver extends Driver {
       .registerRunListener(this.flowListener('action', 'flux_set_boost', (args) => args.device.setBoost(args.speed, args.timer)));
     flow.getActionCard('flux_set_minimum')
       .registerRunListener(this.flowListener('action', 'flux_set_minimum', (args) => args.device.setMinimum(args.timer)));
+    flow.getActionCard('flux_set_maximum')
+      .registerRunListener(this.flowListener('action', 'flux_set_maximum', (args) => args.device.setMaximum(args.timer)));
     flow.getActionCard('flux_set_auto')
       .registerRunListener(this.flowListener('action', 'flux_set_auto', (args) => args.device.setAuto()));
     flow.getActionCard('flux_set_sleep')

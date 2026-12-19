@@ -8,9 +8,12 @@ const DEFAULT_POLL_SECONDS = 60;
 const MIN_POLL_SECONDS = 15;
 const REFRESH_AFTER_COMMAND_MS = 3000;
 const MAX_FAILURES_BEFORE_UNAVAILABLE = 3;
-// The Flux accepts manual timers of at most 120 minutes; sleep mode keeps re-sending.
-const SLEEP_CHUNK_MINUTES = 120;
+// The Flux runs a manual command for at most 120 minutes; longer runs are re-sent.
+const MAX_UNIT_MINUTES = 120;
 const MINUTE = 60 * 1000;
+// Store key of the running timed command (boost, minimum, maximum or sleep).
+// Named "sleep" because up to v1.7.0 only sleep mode used it.
+const RUN_STORE_KEY = 'sleep';
 const STATS_INTERVAL = 60 * MINUTE;
 const KNOWN_VENTILATION_FIELDS = ['mode', 'percent', 'preset', 'limits', 'breeze'];
 const KNOWN_GLOBAL_FIELDS = ['device_details', 'error', 'filter_warning', 'operational'];
@@ -61,7 +64,8 @@ class RensonFluxDevice extends Device {
     };
     this.lastRaw = {};
     this.pollTimer = null;
-    this.sleepTimer = null;
+    this.run = null;
+    this.runTimer = null;
     this.refreshTimer = null;
     this.rediscovering = false;
     this.last = {};
@@ -78,7 +82,7 @@ class RensonFluxDevice extends Device {
     this.dlog(`Capabilities: ${this.getCapabilities().join(', ')}`);
 
     this.createApi();
-    this.resumeSleep();
+    this.resumeRun();
     await this.poll();
     this.schedulePolling();
 
@@ -149,6 +153,7 @@ class RensonFluxDevice extends Device {
   async poll() {
     if (this.polling) return;
     this.polling = true;
+    const startedAt = Date.now();
     // While a unit stays offline, only log every 10th failed poll in full.
     this.api.quiet = !this.isLoudFailure(this.failures + 1);
     try {
@@ -176,6 +181,7 @@ class RensonFluxDevice extends Device {
       if (global) this.logRawIfChanged('/global', global);
 
       await this.updateVentilation(ventilation);
+      await this.followRun(ventilation, startedAt);
       if (sensors) await this.updateSensors(sensors);
       if (global) await this.updateGlobal(global);
 
@@ -490,107 +496,215 @@ class RensonFluxDevice extends Device {
   }
 
   async setBoost(speed, timer) {
-    if (timer > SLEEP_CHUNK_MINUTES) {
-      this.dlog(`Note: boost timer ${timer} min is above ${SLEEP_CHUNK_MINUTES} min; the unit may refuse or cap it (sleep mode avoids this limit)`);
-    }
-    this.cancelSleep('boost');
-    await this.command(`boost ${speed}% for ${timer} min`, () => this.api.setManual(speed, timer));
+    await this.startRun({ kind: 'boost', speed: Math.round(speed) }, timer);
   }
 
   async setMinimum(timer) {
-    if (timer > SLEEP_CHUNK_MINUTES) {
-      this.dlog(`Note: minimum timer ${timer} min is above ${SLEEP_CHUNK_MINUTES} min; the unit may refuse or cap it`);
-    }
-    this.cancelSleep('minimum');
-    await this.command(`minimum for ${timer} min`, () => this.api.setMinimum(timer));
+    await this.startRun({ kind: 'minimum', preset: 'minimum' }, timer);
+  }
+
+  async setMaximum(timer) {
+    await this.startRun({ kind: 'maximum', preset: 'maximum' }, timer);
   }
 
   async setAuto() {
-    this.cancelSleep('automatic');
-    await this.command('automatic', () => this.api.setAutomatic());
+    const previous = this.detachRun();
+    try {
+      await this.command('automatic', () => this.api.setAutomatic());
+    } catch (err) {
+      this.restoreRun(previous);
+      throw err;
+    }
+    if (previous) this.dlog(`Running ${this.describeRun(previous)} cancelled by: automatic`);
+    if (!this.run) await this.clearRunStore();
   }
 
   /**
-   * Runs at a fixed speed for longer than the Flux's 120 minute limit by
-   * re-sending the manual command, then returns to automatic.
-   * The end time is stored so the sequence survives an app restart.
+   * Runs at a fixed speed for longer than the unit's own limit, then returns to automatic.
+   * Unlike the other commands it keeps retrying when the unit can't be reached at the start.
    */
   async setSleep(speed, timer) {
-    this.cancelSleep('new sleep');
-    const sleep = { speed: Math.round(speed), until: Date.now() + Math.round(timer) * MINUTE };
-    await this.setStoreValue('sleep', sleep);
-    this.dlog(`Sleep started: ${sleep.speed}% for ${timer} min, until ${new Date(sleep.until).toISOString()}, `
-      + `about ${Math.ceil(timer / (SLEEP_CHUNK_MINUTES - 1))} command(s) of max ${SLEEP_CHUNK_MINUTES} min`);
-    await this.sleepStep(sleep);
+    const previous = this.detachRun();
+    if (previous) this.dlog(`Running ${this.describeRun(previous)} cancelled by: new sleep`);
+    const run = { kind: 'sleep', speed: Math.round(speed), until: Date.now() + Math.round(timer) * MINUTE };
+    this.run = run;
+    await this.saveRun(run);
+    this.dlog(`Started ${this.describeRun(run)}`);
+    await this.runStep(run);
   }
 
   isSleepRunning() {
-    const sleep = this.getStoreValue('sleep');
-    return Boolean(sleep && sleep.until > Date.now());
+    return Boolean(this.run && this.run.kind === 'sleep' && this.run.until > Date.now());
   }
 
-  resumeSleep() {
-    const sleep = this.getStoreValue('sleep');
-    if (!sleep) return;
-    if (sleep.until > Date.now()) {
-      this.dlog(`Resuming sleep after restart: ${sleep.speed}% until ${new Date(sleep.until).toISOString()} `
-        + `(${Math.ceil((sleep.until - Date.now()) / MINUTE)} min left)`);
-      this.sleepStep(sleep).catch((err) => this.derror('Resuming sleep failed:', err.message));
-    } else {
-      // The sleep ended while the app wasn't running; finish it.
-      this.dlog(`Sleep ended at ${new Date(sleep.until).toISOString()} while the app was not running, returning to automatic`);
-      this.finishSleep().catch((err) => this.derror('Finishing sleep failed:', err.message));
+  // ---------------------------------------------------------------------------
+  // Timed commands: Homey keeps the time, because the unit does not follow the
+  // timer it gets (it showed 120 minutes for a boost of 15). The run is stored,
+  // so it also ends on time when the app restarts in between.
+  // ---------------------------------------------------------------------------
+
+  describeRun(run) {
+    return `${run.kind} (${run.preset || `${run.speed}%`} until ${new Date(run.until).toISOString()})`;
+  }
+
+  async saveRun(run) {
+    await this.setStoreValue(RUN_STORE_KEY, run).catch((err) => this.derror('Saving the timer failed:', err.message));
+  }
+
+  async clearRunStore() {
+    await this.unsetStoreValue(RUN_STORE_KEY).catch((err) => this.derror('Clearing the timer failed:', err.message));
+  }
+
+  /** Stops following the current run, without sending anything. Returns it, so it can be restored. */
+  detachRun() {
+    const { run } = this;
+    if (this.runTimer) this.homey.clearTimeout(this.runTimer);
+    this.runTimer = null;
+    this.run = null;
+    return run;
+  }
+
+  /** After a failed command: the unit still does what it did, so keep following the earlier run. */
+  restoreRun(previous) {
+    if (!previous || this.run) return;
+    this.run = previous;
+    this.scheduleRun(previous);
+  }
+
+  async startRun(run, timer) {
+    const minutes = Math.max(1, Math.round(timer));
+    const previous = this.detachRun();
+    run.until = Date.now() + minutes * MINUTE;
+    try {
+      await this.command(`${run.kind} ${run.preset || `${run.speed}%`} for ${minutes} min`, () => this.sendRun(run));
+    } catch (err) {
+      this.restoreRun(previous);
+      throw err;
     }
+    if (previous) this.dlog(`Running ${this.describeRun(previous)} replaced by: ${run.kind}`);
+    this.detachRun();
+    this.run = run;
+    await this.saveRun(run);
+    if (this.run === run) this.scheduleRun(run);
   }
 
-  async sleepStep(sleep) {
-    this.sleepTimer = null;
-    const remaining = Math.ceil((sleep.until - Date.now()) / MINUTE);
-    if (remaining <= 0) {
-      await this.finishSleep();
+  /** Sends the manual command for the time that is left (the unit takes at most 120 minutes). */
+  async sendRun(run) {
+    const remaining = Math.max(1, Math.ceil((run.until - Date.now()) / MINUTE));
+    const minutes = Math.min(MAX_UNIT_MINUTES, remaining);
+    if (run.preset) await this.api.setPreset(run.preset, minutes);
+    else await this.api.setManual(run.speed, minutes);
+    run.sentAt = Date.now();
+    // Re-send one minute before the unit would stop by itself, so there is no gap.
+    run.nextAt = remaining <= MAX_UNIT_MINUTES ? run.until : run.sentAt + (MAX_UNIT_MINUTES - 1) * MINUTE;
+  }
+
+  scheduleRun(run) {
+    if (this.runTimer) this.homey.clearTimeout(this.runTimer);
+    const delay = Math.max((run.nextAt || 0) - Date.now(), 1000);
+    this.dlog(`Timer: next step of ${this.describeRun(run)} at ${new Date(Date.now() + delay).toISOString()}`);
+    this.runTimer = this.homey.setTimeout(() => {
+      this.runTimer = null;
+      this.runStep(run).catch((err) => this.derror('Timer step failed:', err.message));
+    }, delay);
+  }
+
+  async runStep(run) {
+    if (this.run !== run) return;
+    if (run.until - Date.now() < 1000) {
+      await this.finishRun(run);
       return;
     }
-
-    const chunk = Math.min(SLEEP_CHUNK_MINUTES, remaining);
     try {
-      await this.api.setManual(sleep.speed, chunk);
-      this.dlog(`Sleep chunk sent: ${sleep.speed}% for ${chunk} min (${remaining} min left)`);
+      await this.sendRun(run);
       this.refreshSoon();
     } catch (err) {
-      this.derror(`Sleep chunk failed, retrying in 1 minute: ${err.message}`);
-      this.sleepTimer = this.homey.setTimeout(() => this.sleepStep(sleep).catch((e) => this.derror('Sleep step failed:', e.message)), MINUTE);
-      return;
+      this.derror(`Sending ${run.kind} failed, retrying in 1 minute: ${err.message}`);
+      run.nextAt = Date.now() + MINUTE;
     }
-
-    // Last chunk: return to automatic at the end. Otherwise re-send one minute
-    // before the current timer runs out so there is no gap.
-    const delay = remaining <= SLEEP_CHUNK_MINUTES
-      ? sleep.until - Date.now()
-      : (chunk - 1) * MINUTE;
-    const next = Math.max(delay, 1000);
-    this.dlog(`Sleep: next step (${remaining <= SLEEP_CHUNK_MINUTES ? 'back to automatic' : 're-send'}) at ${new Date(Date.now() + next).toISOString()}`);
-    this.sleepTimer = this.homey.setTimeout(() => this.sleepStep(sleep).catch((e) => this.derror('Sleep step failed:', e.message)), next);
+    if (this.run !== run) return;
+    await this.saveRun(run);
+    if (this.run === run) this.scheduleRun(run);
   }
 
-  async finishSleep() {
-    this.sleepTimer = null;
-    await this.unsetStoreValue('sleep');
+  /** End of the time: back to automatic, unless somebody changed the ventilation on the unit itself. */
+  async finishRun(run) {
     try {
+      if (run.kind !== 'sleep') {
+        const state = await this.api.getVentilation();
+        if (this.run !== run) return;
+        if (!this.isOwnState(run, state)) {
+          await this.dropRun(run, state);
+          return;
+        }
+      }
       await this.api.setAutomatic();
-      this.dlog('Sleep finished, back to automatic');
-      this.refreshSoon();
     } catch (err) {
-      this.derror(`Could not return to automatic after sleep: ${err.message}`);
+      if (this.run !== run) return;
+      // After its own limit the unit returns to automatic by itself, so stop trying then.
+      if (Date.now() < (run.sentAt || run.until) + MAX_UNIT_MINUTES * MINUTE) {
+        this.derror(`Could not return to automatic after ${run.kind}, retrying in 1 minute: ${err.message}`);
+        run.nextAt = Date.now() + MINUTE;
+        this.scheduleRun(run);
+        return;
+      }
+      this.derror(`Could not return to automatic after ${run.kind}, giving up: ${err.message}`);
+    }
+    if (this.run !== run) return;
+    this.dlog(`Finished ${this.describeRun(run)}, back to automatic`);
+    this.detachRun();
+    await this.clearRunStore();
+    this.refreshSoon();
+  }
+
+  /** What the unit shows for a manual command: the preset, or else the speed. */
+  static stateOf(ventilation) {
+    const mode = String(ventilation.mode || '').toLowerCase();
+    if (mode !== 'manual') return mode;
+    const preset = String(ventilation.preset || 'unknown').toLowerCase();
+    return preset !== 'unknown' ? preset : `${ventilation.percent}%`;
+  }
+
+  isOwnState(run, ventilation) {
+    const state = RensonFluxDevice.stateOf(ventilation);
+    if (state === 'automatic') return false;
+    return !run.state || run.state === state;
+  }
+
+  async dropRun(run, ventilation) {
+    this.dlog(`The unit is now at "${RensonFluxDevice.stateOf(ventilation)}" instead of "${run.state || run.kind}", `
+      + `so it was changed outside Homey (or its own timer ended): no longer following ${this.describeRun(run)}`);
+    this.detachRun();
+    await this.clearRunStore();
+  }
+
+  /**
+   * Every poll: remembers how the unit reports the running command (it may limit the speed), and
+   * stops following it once somebody changes the ventilation in the Renson app. Sleep mode always
+   * runs to its end, as before.
+   */
+  async followRun(ventilation, pollStartedAt) {
+    const { run } = this;
+    // A poll from around the command can still show the state before it.
+    if (!run || run.kind === 'sleep' || pollStartedAt < run.sentAt + 2000) return;
+    if (!run.state) {
+      const state = RensonFluxDevice.stateOf(ventilation);
+      if (!state || state === 'automatic') return;
+      run.state = state;
+      await this.saveRun(run);
+    } else if (!this.isOwnState(run, ventilation)) {
+      await this.dropRun(run, ventilation);
     }
   }
 
-  cancelSleep(reason) {
-    if (this.sleepTimer) {
-      this.homey.clearTimeout(this.sleepTimer);
-      this.sleepTimer = null;
-      this.dlog(`Running sleep cancelled by: ${reason}`);
-    }
-    if (this.getStoreValue('sleep')) this.unsetStoreValue('sleep').catch((err) => this.derror('Clearing sleep failed:', err.message));
+  /** On app start: continue a run that was active, or finish one that ended in the meantime. */
+  resumeRun() {
+    const run = this.getStoreValue(RUN_STORE_KEY);
+    if (!run || !run.until) return;
+    if (!run.kind) run.kind = 'sleep'; // stored by v1.7.0 or older
+    this.run = run;
+    this.dlog(`Continuing ${this.describeRun(run)} after a restart`);
+    this.scheduleRun(run);
   }
 
   // ---------------------------------------------------------------------------
@@ -624,16 +738,16 @@ class RensonFluxDevice extends Device {
 
   stopTimers() {
     if (this.pollTimer) this.homey.clearInterval(this.pollTimer);
-    if (this.sleepTimer) this.homey.clearTimeout(this.sleepTimer);
+    if (this.runTimer) this.homey.clearTimeout(this.runTimer);
     if (this.refreshTimer) this.homey.clearTimeout(this.refreshTimer);
     this.pollTimer = null;
-    this.sleepTimer = null;
+    this.runTimer = null;
     this.refreshTimer = null;
   }
 
   async onUninit() {
-    // Keep the stored sleep sequence so it resumes after a restart.
-    this.dlog(`Stopping (app shutdown/restart)${this.isSleepRunning() ? ', sleep will resume on start' : ''}`);
+    // Keep the stored timer so it continues after a restart.
+    this.dlog(`Stopping (app shutdown/restart)${this.run ? `, ${this.run.kind} continues on start` : ''}`);
     this.stopTimers();
   }
 

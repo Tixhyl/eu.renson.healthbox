@@ -80,5 +80,9 @@
   "1.7.0": {
     "en": "Healthbox: IP address and API key are now in the device settings (moved automatically), the Healthbox is found again when its IP address changes, more reliable updates and new room boost flow cards.",
     "nl": "Healthbox: IP-adres en API-sleutel staan nu in de toestelinstellingen (automatisch overgezet), de Healthbox wordt teruggevonden als zijn IP-adres verandert, betrouwbaardere updates en nieuwe boost-flowkaarten per kamer."
+  },
+  "1.7.1": {
+    "en": "Flux: boost and minimum ventilation now stop after the time you set, fan speed can be set up to 120%, and a new flow card for maximum ventilation.",
+    "nl": "Flux: boost en minimale ventilatie stoppen nu na de ingestelde tijd, de ventilatorsnelheid kan tot 120%, en een nieuwe flowkaart voor maximale ventilatie."
   }
 }

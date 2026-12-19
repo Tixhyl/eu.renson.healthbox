@@ -170,8 +170,8 @@
         "nl": "Zet ventilatorsnelheid op [[speed]] voor [[timer]] minuten"
       },
       "hint": {
-        "en": "Switches the unit to manual mode at the given speed. Afterwards it returns to automatic.",
-        "nl": "Zet het toestel in manuele modus op de opgegeven snelheid. Daarna keert het terug naar automatisch."
+        "en": "Switches the unit to manual mode at the given speed. Homey returns it to automatic when the time is over, even if the Renson app shows a longer time.",
+        "nl": "Zet het toestel in manuele modus op de opgegeven snelheid. Homey zet het terug op automatisch als de tijd om is, ook als de Renson-app een langere tijd toont."
       },
       "args": [
         {
@@ -182,7 +182,7 @@
             "nl": "Snelheid"
           },
           "min": 11,
-          "max": 100,
+          "max": 120,
           "step": 1,
           "label": "%",
           "labelDecimals": 0
@@ -230,6 +230,37 @@
           },
           "min": 1,
           "max": 480,
+          "step": 1
+        }
+      ]
+    },
+    {
+      "id": "flux_set_maximum",
+      "title": {
+        "en": "Set maximum ventilation",
+        "nl": "Zet maximale ventilatie"
+      },
+      "titleFormatted": {
+        "en": "Set maximum ventilation for [[timer]] minutes",
+        "nl": "Zet maximale ventilatie voor [[timer]] minuten"
+      },
+      "hint": {
+        "en": "Runs the fan at the highest speed of the unit, e.g. while showering. Afterwards it returns to automatic.",
+        "nl": "Zet de ventilator op de hoogste snelheid van het toestel, bv. tijdens het douchen. Daarna keert het terug naar automatisch."
+      },
+      "args": [
+        {
+          "type": "number",
+          "name": "timer",
+          "title": {
+            "en": "Minutes",
+            "nl": "Minuten"
+          },
+          "placeholder": {
+            "en": "30"
+          },
+          "min": 1,
+          "max": 240,
           "step": 1
         }
       ]

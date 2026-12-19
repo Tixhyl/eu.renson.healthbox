@@ -19,8 +19,9 @@ comes from. So:
 | Branch | Based on | Versions | Purpose | Status |
 | --- | --- | --- | --- | --- |
 | `master` | – | 1.5.5 (live) | What is in the Homey App Store. Only changed through pull requests. | live |
-| `feature/renson-flux` | `master` @ 1.5.5 (`63fc8cf`) | 1.6.x | New Renson Flux driver | in the test channel, tester active |
-| `feature/healthbox-rework` | `master` @ 1.5.5 (`63fc8cf`) | 1.7.x | Healthbox: device settings, IP recovery, fixes | not published yet |
+| `fix/flux-boost-timer` | `master` @ 1.7.0 (`b9791fd`) | 1.7.1 | Flux: timers that end on time, speed up to 120%, maximum card | to be tested by the Flux tester |
+| `feature/renson-flux` | `master` @ 1.5.5 (`63fc8cf`) | 1.6.x | New Renson Flux driver | merged into `master` |
+| `feature/healthbox-rework` | `master` @ 1.5.5 (`63fc8cf`) | 1.7.0 | Healthbox: device settings, IP recovery, fixes | merged into `master` |
 | `v2/rewrite` | `master` @ 1.5.1 | – | Old experiment (separate `healthbox-30-2` driver) | parked, not merged |
 | `feature/beta_release`, `feature/endura`, `feature/extra_properties` | – | – | Already merged into `master` | can be deleted |
 

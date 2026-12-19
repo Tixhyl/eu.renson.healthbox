@@ -63,7 +63,9 @@ function networkHint(err) {
  *  GET /ventilation  -> { data: { mode, percent, limits: { lower_percent, upper_percent }, breeze: { enable } } }
  *  PUT /ventilation  -> { mode: 'automatic' }
  *                       { mode: 'manual', percent, timer }
- *                       { mode: 'manual', preset: 'minimum', timer }
+ *                       { mode: 'manual', preset: 'minimum' | 'maximum', timer }
+ *                       timer is in minutes, but a tester's unit showed 120 minutes whatever was sent,
+ *                       so device.js keeps the time itself and sends 'automatic' at the end.
  *
  * Options:
  *  log      - function used for logging (e.g. device.log); no logging when omitted
@@ -218,8 +220,9 @@ class FluxApi {
     return this.setVentilation({ mode: 'manual', percent: Math.round(percent), timer: Math.round(timer) });
   }
 
-  async setMinimum(timer) {
-    return this.setVentilation({ mode: 'manual', preset: 'minimum', timer: Math.round(timer) });
+  /** preset: 'minimum' or 'maximum' */
+  async setPreset(preset, timer) {
+    return this.setVentilation({ mode: 'manual', preset, timer: Math.round(timer) });
   }
 
   /**
