@@ -62,7 +62,7 @@ function networkHint(err) {
  *  GET /sensors      -> { data: { co2: { level }, voc: { level }, humidity: { level } } }
  *  GET /ventilation  -> { data: { mode, percent, limits: { lower_percent, upper_percent }, breeze: { enable } } }
  *  PUT /ventilation  -> { mode: 'automatic' }
- *                       { mode: 'manual', percent, timer }
+ *                       { mode: 'manual', percent, timer }   (HTTP 400 when percent is outside limits, never above 100)
  *                       { mode: 'manual', preset: 'minimum' | 'maximum', timer }
  *                       timer is in minutes, but a tester's unit showed 120 minutes whatever was sent,
  *                       so device.js keeps the time itself and sends 'automatic' at the end.

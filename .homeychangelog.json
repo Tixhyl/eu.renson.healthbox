@@ -84,5 +84,9 @@
   "1.7.1": {
     "en": "Flux: boost and minimum ventilation now stop after the time you set, fan speed can be set up to 120%, and a new flow card for maximum ventilation.",
     "nl": "Flux: boost en minimale ventilatie stoppen nu na de ingestelde tijd, de ventilatorsnelheid kan tot 120%, en een nieuwe flowkaart voor maximale ventilatie."
+  },
+  "1.7.2": {
+    "en": "Flux: fix the error when the fan speed is set above 100% or below the minimum of the unit. Use the maximum ventilation card for the highest speed.",
+    "nl": "Flux: foutmelding opgelost bij een ventilatorsnelheid boven 100% of onder het minimum van het toestel. Gebruik de kaart voor maximale ventilatie voor de hoogste snelheid."
   }
 }

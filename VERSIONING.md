@@ -19,7 +19,7 @@ comes from. So:
 | Branch | Based on | Versions | Purpose | Status |
 | --- | --- | --- | --- | --- |
 | `master` | – | 1.5.5 (live) | What is in the Homey App Store. Only changed through pull requests. | live |
-| `fix/flux-boost-timer` | `master` @ 1.7.0 (`b9791fd`) | 1.7.1 | Flux: timers that end on time, speed up to 120%, maximum card | to be tested by the Flux tester |
+| `fix/flux-boost-timer` | `master` @ 1.7.0 (`b9791fd`) | 1.7.1 – 1.7.2 | Flux: timers that end on time, maximum card, speeds kept within the limits of the unit | to be tested by the Flux tester |
 | `feature/renson-flux` | `master` @ 1.5.5 (`63fc8cf`) | 1.6.x | New Renson Flux driver | merged into `master` |
 | `feature/healthbox-rework` | `master` @ 1.5.5 (`63fc8cf`) | 1.7.0 | Healthbox: device settings, IP recovery, fixes | merged into `master` |
 | `v2/rewrite` | `master` @ 1.5.1 | – | Old experiment (separate `healthbox-30-2` driver) | parked, not merged |

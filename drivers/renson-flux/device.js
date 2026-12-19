@@ -11,6 +11,8 @@ const MAX_FAILURES_BEFORE_UNAVAILABLE = 3;
 // The Flux runs a manual command for at most 120 minutes; longer runs are re-sent.
 const MAX_UNIT_MINUTES = 120;
 const MINUTE = 60 * 1000;
+// The API refuses a speed above 100%. Only the Renson app can ask for more (up to 120%).
+const MAX_API_PERCENT = 100;
 // Store key of the running timed command (boost, minimum, maximum or sleep).
 // Named "sleep" because up to v1.7.0 only sleep mode used it.
 const RUN_STORE_KEY = 'sleep';
@@ -291,6 +293,7 @@ class RensonFluxDevice extends Device {
 
     // Ventilation limits are shown (read-only) in the device settings.
     const limits = data.limits || {};
+    this.limits = limits;
     const lower = limits.lower_percent !== undefined ? `${limits.lower_percent}%` : '-';
     const upper = limits.upper_percent !== undefined ? `${limits.upper_percent}%` : '-';
     if (this.getSetting('lower_limit') !== lower || this.getSetting('upper_limit') !== upper) {
@@ -592,11 +595,42 @@ class RensonFluxDevice extends Device {
   async sendRun(run) {
     const remaining = Math.max(1, Math.ceil((run.until - Date.now()) / MINUTE));
     const minutes = Math.min(MAX_UNIT_MINUTES, remaining);
-    if (run.preset) await this.api.setPreset(run.preset, minutes);
-    else await this.api.setManual(run.speed, minutes);
+    // Flows made with v1.7.1 can ask for more than 100%: that means "as fast as possible".
+    const preset = run.preset || (run.speed > MAX_API_PERCENT ? 'maximum' : null);
+    if (preset === 'maximum') await this.sendMaximum(minutes);
+    else if (preset) await this.api.setPreset(preset, minutes);
+    else await this.api.setManual(this.limitSpeed(run.speed), minutes);
     run.sentAt = Date.now();
     // Re-send one minute before the unit would stop by itself, so there is no gap.
     run.nextAt = remaining <= MAX_UNIT_MINUTES ? run.until : run.sentAt + (MAX_UNIT_MINUTES - 1) * MINUTE;
+  }
+
+  /** The speed limits the unit reported; it refuses a speed outside them (HTTP 400). */
+  getLimits() {
+    const { lower_percent: lower, upper_percent: upper } = this.limits || {};
+    return {
+      lower: typeof lower === 'number' ? lower : 0,
+      upper: typeof upper === 'number' ? Math.min(upper, MAX_API_PERCENT) : MAX_API_PERCENT,
+    };
+  }
+
+  limitSpeed(speed) {
+    const { lower, upper } = this.getLimits();
+    const limited = Math.min(Math.max(speed, lower), upper);
+    if (limited !== speed) this.dlog(`Speed ${speed}% is outside the limits of the unit (${lower}-${upper}%), using ${limited}%`);
+    return limited;
+  }
+
+  /** Highest speed: the unit's own "maximum", or its upper limit when it doesn't accept that. */
+  async sendMaximum(minutes) {
+    try {
+      await this.api.setPreset('maximum', minutes);
+    } catch (err) {
+      if (err.statusCode !== 400) throw err;
+      const { upper } = this.getLimits();
+      this.dlog(`The unit refused preset "maximum", using ${upper}% instead`);
+      await this.api.setManual(upper, minutes);
+    }
   }
 
   scheduleRun(run) {
